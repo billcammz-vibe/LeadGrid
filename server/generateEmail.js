@@ -1,11 +1,28 @@
 // Server-side only: drafts a personalized outreach email for one flagged lead via Claude.
 // Never cached — every call (including "Regenerate") should produce fresh copy. The API key
 // stays server-side; the browser only ever hits /api/generate-email. Returns { subject, body,
-// angle, model }.
+// angle, model }. The draft comes back through a forced tool call (subject + body as separate
+// fields), so there is no "Subject:" line to parse out of prose.
 const Anthropic = require('@anthropic-ai/sdk');
 const AnthropicClient = Anthropic.default || Anthropic;
+const { validate } = require('./schema');
 
 const MODEL = 'claude-sonnet-5';
+
+const EMAIL_TOOL = {
+  name: 'write_email',
+  description: 'Return the finished outreach email.',
+  strict: true,
+  input_schema: {
+    type: 'object',
+    properties: {
+      subject: { type: 'string', description: 'Specific subject line, under 60 characters' },
+      body: { type: 'string', description: 'The email body, plain text, ending with the sign-off' },
+    },
+    required: ['subject', 'body'],
+    additionalProperties: false,
+  },
+};
 
 // Who the email is from — edit here (or lift to env vars) to rebrand.
 const SENDER = {
@@ -116,10 +133,8 @@ async function generateEmailDraft({ lead, variant = 0, sender } = {}) {
     `- No "I hope this email finds you well", no hype words ("game-changer", "revolutionary"), no emoji.\n` +
     `- Sign off exactly as:\n${SENDER_.name}\n${SENDER_.company}\n${SENDER_.site}\n\n` +
     `ANGLE FOR THIS LEAD:\n${angle}\n\n` +
-    `OUTPUT FORMAT — respond with exactly this and nothing else:\n` +
-    `Subject: <specific subject line, under 60 characters>\n` +
-    `\n` +
-    `<the email body>`;
+    `Return the email by calling the write_email tool: the subject line in "subject" and the email ` +
+    `body (including the sign-off) in "body".`;
 
   const userMsg =
     `Draft the outreach email.\n\n${facts}` +
@@ -130,36 +145,39 @@ async function generateEmailDraft({ lead, variant = 0, sender } = {}) {
 
   const client = new AnthropicClient({ apiKey: key });
 
-  let msg;
-  try {
-    msg = await client.messages.create({
-      model: MODEL,
-      max_tokens: 1024,
-      output_config: { effort: 'low' },
-      system,
-      messages: [{ role: 'user', content: userMsg }],
-    });
-  } catch (err) {
-    throw Object.assign(new Error(err && err.message ? err.message : 'Claude request failed'), {
-      status: (err && err.status) || 502,
-    });
+  const messages = [{ role: 'user', content: userMsg }];
+  let result;
+  for (let attempt = 0; ; attempt++) {
+    let msg;
+    try {
+      msg = await client.messages.create({
+        model: MODEL,
+        max_tokens: 1024,
+        output_config: { effort: 'low' },
+        system,
+        tools: [EMAIL_TOOL],
+        tool_choice: { type: 'tool', name: EMAIL_TOOL.name },
+        messages,
+      });
+    } catch (err) {
+      throw Object.assign(new Error(err && err.message ? err.message : 'Claude request failed'), {
+        status: (err && err.status) || 502,
+      });
+    }
+    if (msg.stop_reason === 'refusal') {
+      throw Object.assign(new Error('Claude declined to draft this email'), { status: 422 });
+    }
+    const use = (msg.content || []).find((b) => b.type === 'tool_use' && b.name === EMAIL_TOOL.name);
+    let problem = !use ? 'no tool result' : msg.stop_reason === 'max_tokens' ? 'the reply was cut off' : validate(EMAIL_TOOL.input_schema, use.input);
+    if (!problem && !(String(use.input.subject).trim() && String(use.input.body).trim())) problem = 'subject and body must not be empty';
+    if (!problem) { result = use.input; break; }
+    if (attempt >= 1 || !use) throw Object.assign(new Error(`Claude did not return a usable email (${problem})`), { status: 502 });
+    messages.push({ role: 'assistant', content: msg.content },
+      { role: 'user', content: [{ type: 'tool_result', tool_use_id: use.id, is_error: true, content: `Invalid result: ${problem}. Call the tool again with a complete subject and body.` }] });
   }
 
-  if (msg.stop_reason === 'refusal') {
-    throw Object.assign(new Error('Claude declined to draft this email'), { status: 422 });
-  }
-
-  const text = (msg.content || [])
-    .filter((b) => b.type === 'text')
-    .map((b) => b.text)
-    .join('')
-    .trim();
-
-  // Parse "Subject: ...\n\n<body>"; tolerate a missing prefix.
-  let subject = `Quick idea for ${lead.name}`;
-  let body = text;
-  const m = text.match(/^\s*subject:\s*(.+?)\s*\n+([\s\S]*)$/i);
-  if (m) { subject = m[1].trim(); body = m[2].trim(); }
+  const subject = result.subject.trim().slice(0, 200);
+  const body = result.body.trim();
 
   return { subject, body, angle: angleKey, model: MODEL };
 }
