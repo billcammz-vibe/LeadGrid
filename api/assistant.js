@@ -20,7 +20,7 @@ module.exports = async (req, res) => {
   }
   try {
     // One question can trigger several Claude calls (tool-use loop), so the bucket is tighter.
-    rateLimit(user.id, { capacity: 15, refillPerSec: 0.25 });
+    await rateLimit(user.id, { route: 'assistant', capacity: 15, refillPerSec: 0.25 }); // up to 8 Claude calls per question
     const token = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
     const out = await runAssistant({ messages: (body || {}).messages, token });
     res.status(200).json(out);

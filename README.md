@@ -40,6 +40,34 @@ automatically; drafts land in an editable box with copy / Gmail-compose actions.
 ### Tavily
 `TAVILY_API_KEY` from [tavily.com](https://tavily.com) — social-link enrichment only.
 
+### Upstash Redis (rate limits + response cache)
+`UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` from the REST API tab of a database at
+[console.upstash.com](https://console.upstash.com) — server-side only. Every paid `/api/*` route
+uses them for a per-user **sliding-window rate limit** and for the **response cache**
+(`server/cache.js`), so both are shared across Vercel's serverless instances and survive cold starts.
+
+Set both in the Vercel project (Production + Preview). Without them the server falls back to
+per-process in-memory versions and logs one warning — fine for `npm run dev`, but on Vercel every
+instance would count separately, so the real limit would be unbounded. If Redis is configured but
+temporarily unreachable, requests are not blocked: the cache is skipped and the limiter drops back
+to the in-memory one.
+
+Rate limits are per user, **per route** (each route has its own budget). Each is written as a burst
+size and a sustained rate, which as a sliding window means *burst requests per burst ÷ rate seconds*:
+
+| Route | Limit | Why |
+|---|---|---|
+| `assistant` | 15 per 60 s | one question can trigger up to 8 Claude calls |
+| `generate-email` | 20 per 40 s | one Claude call per draft |
+| `summarize-reviews` | 20 per 40 s | one Claude call per summary (also cached 30 days) |
+| `hunt` | 120 per 120 s | a hunt is ~50 calls across stages, several with web search |
+| `site-audit` | 30 per 30 s | PageSpeed is slow per call but cheap to burst |
+| `places-search` | 60 per 60 s | an area search fires ~9 Places calls |
+| `geocode`, `socials` | 60 per 60 s | cheap lookups |
+
+When a limit is hit the API answers `429` with a `Retry-After` header (seconds). Cache lifetimes:
+Places search 6 h, geocode 24 h, site audit 24 h, socials 24 h, review summaries 30 days.
+
 ## Deploy
 `npx vercel` (the `api/` handlers are Vercel serverless functions; `vite.config.js` mirrors them
 for `npm run dev`). Set the same env vars in the Vercel project.

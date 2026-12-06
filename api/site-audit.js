@@ -19,7 +19,7 @@ module.exports = async (req, res) => {
     try { body = JSON.parse(body); } catch { body = {}; }
   }
   try {
-    rateLimit(user.id, { capacity: 30, refillPerSec: 1 }); // PSI is slow per-call but cheap to burst-request
+    await rateLimit(user.id, { route: 'site-audit', capacity: 30, refillPerSec: 1 }); // PageSpeed is slow per call but cheap to burst
     const audit = await auditSite(body || {});
     res.status(200).json(audit);
   } catch (err) {

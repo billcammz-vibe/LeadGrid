@@ -19,7 +19,7 @@ module.exports = async (req, res) => {
     try { body = JSON.parse(body); } catch { body = {}; }
   }
   try {
-    rateLimit(user.id);
+    await rateLimit(user.id, { route: 'places-search' }); // default; one area search fires ~9 Places calls
     const places = await searchPlacesText(body || {});
     res.status(200).json({ places });
   } catch (err) {

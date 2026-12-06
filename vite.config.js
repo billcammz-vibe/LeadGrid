@@ -41,7 +41,7 @@ function backendApiPlugin() {
         const name = params.get('name') || '';
         const city = params.get('city') || '';
         try {
-          rateLimit(user.id);
+          await rateLimit(user.id, { route: 'socials' }); // default; Tavily search is cheap
           const result = await fetchSocialsFor({ url, name, city });
           res.end(JSON.stringify(result));
         } catch (err) {
@@ -67,7 +67,7 @@ function backendApiPlugin() {
         }
         const body = await readJsonBody(req);
         try {
-          rateLimit(user.id);
+          await rateLimit(user.id, { route: 'places-search' }); // default; one area search fires ~9 Places calls
           const places = await searchPlacesText(body);
           res.end(JSON.stringify({ places }));
         } catch (err) {
@@ -93,7 +93,7 @@ function backendApiPlugin() {
         }
         const body = await readJsonBody(req);
         try {
-          rateLimit(user.id, { capacity: 20, refillPerSec: 0.5 });
+          await rateLimit(user.id, { route: 'generate-email', capacity: 20, refillPerSec: 0.5 }); // Claude call, real money
           const draft = await generateEmailDraft(body);
           res.end(JSON.stringify(draft));
         } catch (err) {
@@ -119,7 +119,7 @@ function backendApiPlugin() {
         }
         const body = await readJsonBody(req);
         try {
-          rateLimit(user.id, { capacity: 20, refillPerSec: 0.5 });
+          await rateLimit(user.id, { route: 'summarize-reviews', capacity: 20, refillPerSec: 0.5 }); // Claude call, real money
           const out = await summarizeReviews(body);
           res.end(JSON.stringify(out));
         } catch (err) {
@@ -145,7 +145,7 @@ function backendApiPlugin() {
         }
         const body = await readJsonBody(req);
         try {
-          rateLimit(user.id, { capacity: 15, refillPerSec: 0.25 });
+          await rateLimit(user.id, { route: 'assistant', capacity: 15, refillPerSec: 0.25 }); // up to 8 Claude calls per question
           const token = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
           const out = await runAssistant({ messages: body.messages, token });
           res.end(JSON.stringify(out));
@@ -172,7 +172,7 @@ function backendApiPlugin() {
         }
         const body = await readJsonBody(req);
         try {
-          rateLimit(user.id, { capacity: 120, refillPerSec: 1 });
+          await rateLimit(user.id, { route: 'hunt', capacity: 120, refillPerSec: 1 }); // a hunt is ~50 calls across stages, some with web search
           const out = await runHuntStage(body);
           res.end(JSON.stringify(out));
         } catch (err) {
@@ -198,7 +198,7 @@ function backendApiPlugin() {
         }
         const body = await readJsonBody(req);
         try {
-          rateLimit(user.id, { capacity: 30, refillPerSec: 1 });
+          await rateLimit(user.id, { route: 'site-audit', capacity: 30, refillPerSec: 1 }); // PageSpeed is slow per call but cheap to burst
           const audit = await auditSite(body);
           res.end(JSON.stringify(audit));
         } catch (err) {
@@ -219,7 +219,7 @@ function backendApiPlugin() {
         }
         const params = new URL(req.url, 'http://localhost').searchParams;
         try {
-          rateLimit(user.id);
+          await rateLimit(user.id, { route: 'geocode' }); // default; cheap lookups
           const result = await geocodeAddress(params.get('address') || '');
           res.end(JSON.stringify(result));
         } catch (err) {
@@ -239,6 +239,8 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
   if (env.TAVILY_API_KEY) process.env.TAVILY_API_KEY = env.TAVILY_API_KEY;
   if (env.ANTHROPIC_API_KEY) process.env.ANTHROPIC_API_KEY = env.ANTHROPIC_API_KEY;
+  if (env.UPSTASH_REDIS_REST_URL) process.env.UPSTASH_REDIS_REST_URL = env.UPSTASH_REDIS_REST_URL;
+  if (env.UPSTASH_REDIS_REST_TOKEN) process.env.UPSTASH_REDIS_REST_TOKEN = env.UPSTASH_REDIS_REST_TOKEN;
   if (env.GOOGLE_PLACES_API_KEY) process.env.GOOGLE_PLACES_API_KEY = env.GOOGLE_PLACES_API_KEY;
   if (env.VITE_GOOGLE_API_KEY) process.env.VITE_GOOGLE_API_KEY = env.VITE_GOOGLE_API_KEY;
   if (env.VITE_SUPABASE_URL) process.env.VITE_SUPABASE_URL = env.VITE_SUPABASE_URL;

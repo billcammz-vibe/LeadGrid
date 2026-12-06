@@ -12,7 +12,7 @@ module.exports = async (req, res) => {
   }
   const address = (req.query && req.query.address) || '';
   try {
-    rateLimit(user.id);
+    await rateLimit(user.id, { route: 'geocode' }); // default; cheap lookups
     const result = await geocodeAddress(address);
     res.status(200).json(result);
   } catch (err) {
