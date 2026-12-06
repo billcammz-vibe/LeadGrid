@@ -3,7 +3,7 @@
 // server-side — see server/summarizeReviews.js, server/generateEmail.js). Drafts land in editable
 // fields; nothing sends automatically.
 import {$,leadById,esc,escAttr,hash} from './helpers.js';
-import {stageOf} from './state.js';
+import {stageOf,SETTINGS} from './state.js';
 import {sb,apiFetch,dbError} from './sb.js';
 import {addHistory} from './history.js';
 import {ic} from './icons.js';
@@ -131,7 +131,7 @@ async function loadEmail(l){
   try{
     const res=await apiFetch('/api/generate-email',{
       method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({lead:leadPayload(l),variant:emailVariant,sender:hunterSender()})
+      body:JSON.stringify({lead:leadPayload(l),variant:emailVariant,sender:hunterSender(),gapWeights:SETTINGS.gapWeights.weights})
     });
     const data=await res.json().catch(()=>({}));
     if(!res.ok)throw new Error(data.error||(res.status+' '+res.statusText));

@@ -9,7 +9,7 @@ import {setCrmView,setCrmFilter} from './state.js';
 import {loadAllData,reEnrich,setStage,deleteLead,saveLeadNotes,saveLeadNextAction,auditLeadSite,saveLeadValue,pickLeadPackage} from './data.js';
 import {go,render,updateBadges,renderRepFilter} from './router.js';
 import {renderCRM} from './crm.js';
-import {loadSettings,addPackage,removePackage,saveSettings} from './settings.js';
+import {loadSettings,addPackage,removePackage,saveSettings,addSearchType,removeSearchType,resetSearchTypes} from './settings.js';
 import {renderCal} from './calendar.js';
 import {runFinder,addFromFinder,setFinderCat,setFinderGap,setFinderSort,renderAreaSuggest,pickArea,hideAreaSuggest} from './finder.js';
 import {openLead,closeDrawer,openConfirm,closeConfirm,doConfirm,askDeleteLead} from './drawer.js';
@@ -45,7 +45,7 @@ Object.assign(window,{
   setCrmView,setCrmFilter,renderCRM,
   openLead,closeDrawer,openConfirm,closeConfirm,doConfirm,askDeleteLead,setStage,deleteLead,
   saveLeadNotes,saveLeadNextAction,auditLeadSite,reEnrich,saveLeadValue,pickLeadPackage,
-  addPackage,removePackage,saveSettings,
+  addPackage,removePackage,saveSettings,addSearchType,removeSearchType,resetSearchTypes,
   refreshReviewSummary,regenEmail,sendGmail,sendDefault,copyEmail,
   runFinder,addFromFinder,setFinderCat,setFinderGap,setFinderSort,renderAreaSuggest,pickArea,hideAreaSuggest,
   renderCal,openMeetingModal,onMeetLeadChange,closeMeetingModal,saveMeetingModal,askDeleteMeeting,

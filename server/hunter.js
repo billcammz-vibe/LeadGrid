@@ -8,13 +8,14 @@
 const { safeFetch } = require('./safeFetch');
 const { validate } = require('./schema');
 const { trackUsage } = require('./usage');
+const { strongModel, cheapModel } = require('./config');
 const Anthropic = require('@anthropic-ai/sdk');
 const AnthropicClient = Anthropic.default || Anthropic;
 
 // Two tiers: the strong model for the judgment-heavy, user-facing stages (scouts, ruling, drafts) and a
 // cheap fast one for the high-volume checks (teardown, judges, votes, final checks). Override with env vars.
-const MODEL = process.env.HUNTER_MODEL || 'claude-sonnet-5';
-const CHEAP_MODEL = process.env.HUNTER_CHEAP_MODEL || 'claude-haiku-5-5';
+const MODEL = () => strongModel('HUNTER_MODEL');
+const CHEAP_MODEL = () => cheapModel('HUNTER_CHEAP_MODEL');
 // Web search is billed per search regardless of model, so cap how many each scout may run.
 const WEB_SEARCH_TOOL = { type: 'web_search_20250305', name: 'web_search', max_uses: Number(process.env.HUNTER_MAX_SEARCHES) || 3 };
 
@@ -157,7 +158,7 @@ function client() {
 // input and `seen` is every URL the search actually returned, so scouts can't cite a link that never
 // came out of a real search. Invalid or missing results get ONE retry with the problem spelled out;
 // after that the error is flagged `structured` so a caller can decide how to degrade.
-async function ask({ system, user, tool, search = false, maxTokens = 2500, effort = 'low', model = MODEL }) {
+async function ask({ system, user, tool, search = false, maxTokens = 2500, effort = 'low', model = MODEL() }) {
   const messages = [{ role: 'user', content: user }];
   const seen = new Set();
   const forced = { type: 'tool', name: tool.name };
@@ -364,7 +365,7 @@ async function teardownStage({ brief, leads }) {
       (l.proof || []).map((p) => `Proof claimed: ${p.url} — "${p.shows}" (${p.date})`).join('\n') + '\n' +
       pages.map((p) => `Fetched ${p.url}: ${p.ok ? `[opened] ${p.text || '(no text)'}` : '[could not be opened]'}`).join('\n')
     ).join('\n\n---\n\n');
-    const { data: parsed } = await ask({ system, tool: TOOLS.teardown, user: `${briefText(brief)}\n\n${body}`, maxTokens: 2500, model: CHEAP_MODEL });
+    const { data: parsed } = await ask({ system, tool: TOOLS.teardown, user: `${briefText(brief)}\n\n${body}`, maxTokens: 2500, model: CHEAP_MODEL() });
     const byId = new Map((parsed.verdicts || []).map((v) => [String(v.id), v]));
     forClaude.forEach(({ lead }) => {
       const v = byId.get(lead.id);
@@ -384,7 +385,7 @@ async function judgeStage({ brief, leads, judge }) {
     `You are the ${judge.toUpperCase()} judge. Score every surviving lead from 1 to 10 on one question only — ` +
     `${JUDGES[judge]}\nUse only the evidence given. One line of reasoning per lead.\n` +
     `Return your scores by calling the submit_scores tool (score is a whole number from 1 to 10).`;
-  const { data: parsed } = await ask({ system, tool: TOOLS.judge, user: `${briefText(brief)}\n\n${packText(leads)}`, maxTokens: 3000, model: CHEAP_MODEL });
+  const { data: parsed } = await ask({ system, tool: TOOLS.judge, user: `${briefText(brief)}\n\n${packText(leads)}`, maxTokens: 3000, model: CHEAP_MODEL() });
   const byId = new Map((parsed.scores || []).map((s) => [String(s.id), s]));
   const scores = leads.map((l) => {
     const s = byId.get(l.id);
@@ -414,7 +415,7 @@ async function voteStage({ brief, leads, voter }) {
     `(best first) from the pack — the ones most likely to actually pay the user. Weigh the proof, the ` +
     `Teardown's notes and the judges' scores, but use your own judgment. If there are fewer than 3 leads, ` +
     `rank them all.\nReturn your ballot by calling the submit_ranking tool (lead ids, best first, plus one sentence of why).`;
-  const { data: parsed } = await ask({ system, tool: TOOLS.vote, user: `${briefText(brief)}\n\n${packText(pack)}`, maxTokens: 600, model: CHEAP_MODEL });
+  const { data: parsed } = await ask({ system, tool: TOOLS.vote, user: `${briefText(brief)}\n\n${packText(pack)}`, maxTokens: 600, model: CHEAP_MODEL() });
   let ranking = [...new Set((Array.isArray(parsed.ranking) ? parsed.ranking : []).map(String))].filter((id) => ids.has(id)).slice(0, 3);
   // A scout may not rank its own lead first: move it down a place.
   const own = new Set(leads.filter((l) => voter && voter.scoutId && l.scoutId === voter.scoutId).map((l) => l.id));
@@ -430,7 +431,7 @@ async function finalStage({ brief, leads, voter }) {
     `${leads.length} paying?" Say "no" if any one of them is unlikely to pay, and name which lead and why. ` +
     `Say "yes" only if you would genuinely stake your name on all of them.\n` +
     `Return your answer by calling the submit_answer tool (leadId and reason are empty strings if yes).`;
-  const { data: parsed } = await ask({ system, tool: TOOLS.final, user: `${briefText(brief)}\n\n${packText(leads)}`, maxTokens: 500, model: CHEAP_MODEL });
+  const { data: parsed } = await ask({ system, tool: TOOLS.final, user: `${briefText(brief)}\n\n${packText(leads)}`, maxTokens: 500, model: CHEAP_MODEL() });
   const no = String(parsed.answer).toLowerCase().startsWith('n');
   const ids = new Set(leads.map((l) => l.id));
   return {

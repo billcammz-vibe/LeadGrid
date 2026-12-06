@@ -25,13 +25,15 @@ export const GAP_TYPES=[
 ];
 export const gapOf=type=>GAP_TYPES.find(g=>g.type===type);
 
+// STARTING values only — the live lists are SETTINGS.searchTypes / SETTINGS.areas, editable in Settings
+// and saved per user in workspace_settings (used as-is until a saved row says otherwise).
 // Business types the Lead Finder searches when no specific type is typed in. Each is one Google
 // Places text query ("<term> in <area>"), so every entry costs one search call per run — trim the
 // list to cut cost, add to it to widen coverage. The user can also type any other type into the
 // Finder's "Business type" box (e.g. "car rental"), which searches just that.
 // A result's category label comes from Google's own place types (inferCategory in helpers.js),
 // falling back to the label here for whichever query found it.
-export const SEARCH_TYPES=[
+export const DEFAULT_SEARCH_TYPES=[
   {cat:'Dental',term:'dentists'},
   {cat:'Medical',term:'medical clinics'},
   {cat:'Veterinary',term:'veterinary clinics'},
@@ -53,7 +55,7 @@ export const SEARCH_TYPES=[
 ];
 // Area autosuggest — not a restriction (the field is free text; any area works, anywhere Google
 // Places has data), just a convenience dropdown. Spans every region this app is actively used in.
-export const AREA_SUGGESTIONS=[
+export const DEFAULT_AREA_SUGGESTIONS=[
   'Mississauga, ON','Oakville, ON','North York, ON','Vaughan, ON','Scarborough, ON','Toronto, ON','Etobicoke, ON','Brampton, ON','Richmond Hill, ON','Markham, ON',
   'Muscat, Oman','Salalah, Oman','Sohar, Oman','Nizwa, Oman','Sur, Oman','Rustaq, Oman',
 ];
@@ -63,7 +65,14 @@ export const AI_SUGG=['Top leads to call today','Which rep is underloaded?','Sum
 /* ---- user settings (see src/settings.js): their service packages and weighted-pipeline probabilities ---- */
 export const PROB_STAGES=['new','contacted','replied'];           // the open stages
 export const DEFAULT_STAGE_PROB={new:10,contacted:25,replied:50}; // starting values only — editable in Settings
-export const SETTINGS={packages:[],stageProb:{...DEFAULT_STAGE_PROB}};
+// Gap severity (0..1). `weights` is each gap type's base severity; `unansweredStep` is what every extra
+// unanswered-complaint review adds on top of the base (capped at 1). Only 'unanswered' is produced by
+// the Finder now; the rest rank leads saved earlier and break ties when an email picks its angle.
+export const DEFAULT_GAP_WEIGHTS={weights:{unanswered:.6,no_website:.7,odd_status:.6,weak_site:.4,low_rating:.28,few_reviews:.16},unansweredStep:.15};
+export const SETTINGS={packages:[],stageProb:{...DEFAULT_STAGE_PROB},
+  searchTypes:DEFAULT_SEARCH_TYPES.map(t=>({...t})),
+  areas:[...DEFAULT_AREA_SUGGESTIONS],
+  gapWeights:{weights:{...DEFAULT_GAP_WEIGHTS.weights},unansweredStep:DEFAULT_GAP_WEIGHTS.unansweredStep}};
 
 /* ---- live collections (mutated in place, never reassigned) ---- */
 export const LEADS=[];

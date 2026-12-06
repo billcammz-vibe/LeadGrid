@@ -18,7 +18,7 @@ const DEFAULT_BRIEF={
   idealClient:'Local businesses of any type that rely on phone calls and bookings',
   area:'Toronto, ON',
   proof:'',
-  senderName:'John Albano',senderCompany:'OmniGrid Digital',senderSite:'omnigriddigital.ca',senderCity:'Toronto',
+  senderName:'',senderCompany:'',senderSite:'',senderCity:'', // your sign-off — saved with the brief (no built-in default)
 };
 const H={brief:{...DEFAULT_BRIEF},run:null,history:[],historyLoaded:false};
 

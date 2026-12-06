@@ -16,7 +16,8 @@ const { cached } = require('./cache');
 const { validate } = require('./schema');
 const { trackUsage } = require('./usage');
 
-const MODEL = process.env.REVIEW_SUMMARY_MODEL || 'claude-haiku-5-5';
+const { cheapModel } = require('./config');
+const MODEL = () => cheapModel('REVIEW_SUMMARY_MODEL');
 const MIN_REVIEWS = 3;          // Google returns at most 5 per place; one or two aren't a "theme"
 const MAX_REVIEWS = 10;
 const MAX_REVIEW_CHARS = 1000;
@@ -137,7 +138,7 @@ async function summarizeReviews({ leadId, name, cat, reviews } = {}) {
       let msg;
       try {
         msg = await client.messages.create({
-          model: MODEL,
+          model: MODEL(),
           max_tokens: 900,
           output_config: { effort: 'low' },
           system: SYSTEM,
@@ -148,7 +149,7 @@ async function summarizeReviews({ leadId, name, cat, reviews } = {}) {
       } catch (err) {
         throw httpErr(err && err.message ? err.message : 'Claude request failed', (err && err.status) || 502);
       }
-      trackUsage(MODEL, msg);
+      trackUsage(MODEL(), msg);
       if (msg.stop_reason === 'refusal') throw httpErr('Claude declined to summarise these reviews', 422);
       const use = (msg.content || []).find((b) => b.type === 'tool_use' && b.name === SUMMARY_TOOL.name);
       const problem = !use ? 'no tool result' : msg.stop_reason === 'max_tokens' ? 'the reply was cut off' : validate(SUMMARY_TOOL.input_schema, use.input);
@@ -160,7 +161,7 @@ async function summarizeReviews({ leadId, name, cat, reviews } = {}) {
 
     const themes = verifyThemes(parsed.themes, revs);
     const summary = themes.length ? String(parsed.summary || '').trim().slice(0, 400) : '';
-    return { themes, summary, reviewsUsed: revs.length, model: MODEL };
+    return { themes, summary, reviewsUsed: revs.length, model: MODEL() };
   });
 }
 

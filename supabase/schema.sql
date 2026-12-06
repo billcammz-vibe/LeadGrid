@@ -110,6 +110,9 @@ create table if not exists workspace_settings (
   owner_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
   packages jsonb not null default '[]',            -- [{id,name,price}]
   stage_probabilities jsonb not null default '{}', -- {new:10,contacted:25,replied:50} (percent)
+  search_types jsonb not null default '[{"cat": "Dental", "term": "dentists"}, {"cat": "Medical", "term": "medical clinics"}, {"cat": "Veterinary", "term": "veterinary clinics"}, {"cat": "Hair & Beauty", "term": "hair salons and barbershops"}, {"cat": "Nail Salon", "term": "nail salons"}, {"cat": "Spa", "term": "spas and beauty clinics"}, {"cat": "Restaurant", "term": "restaurants"}, {"cat": "Cafe", "term": "cafes"}, {"cat": "Auto Repair", "term": "auto repair shops"}, {"cat": "Fitness", "term": "gyms and fitness studios"}, {"cat": "Plumbing", "term": "plumbers"}, {"cat": "HVAC", "term": "HVAC contractors"}, {"cat": "Electrical", "term": "electricians"}, {"cat": "Cleaning", "term": "cleaning services"}, {"cat": "Landscaping", "term": "landscaping companies"}, {"cat": "Real Estate", "term": "real estate agencies"}, {"cat": "Legal", "term": "law firms"}, {"cat": "Pet Grooming", "term": "pet groomers"}]'::jsonb,       -- Lead Finder default business types [{cat,term}]
+  area_suggestions jsonb not null default '["Mississauga, ON", "Oakville, ON", "North York, ON", "Vaughan, ON", "Scarborough, ON", "Toronto, ON", "Etobicoke, ON", "Brampton, ON", "Richmond Hill, ON", "Markham, ON", "Muscat, Oman", "Salalah, Oman", "Sohar, Oman", "Nizwa, Oman", "Sur, Oman", "Rustaq, Oman"]'::jsonb, -- Finder area autosuggest
+  gap_weights jsonb not null default '{"weights": {"unanswered": 0.6, "no_website": 0.7, "odd_status": 0.6, "weak_site": 0.4, "low_rating": 0.28, "few_reviews": 0.16}, "unanswered_step": 0.15}'::jsonb, -- gap severities + per-extra-complaint step
   updated_at timestamptz default now(),
   primary key (owner_id, id)
 );

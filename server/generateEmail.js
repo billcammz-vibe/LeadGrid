@@ -8,7 +8,8 @@ const AnthropicClient = Anthropic.default || Anthropic;
 const { validate } = require('./schema');
 const { trackUsage } = require('./usage');
 
-const MODEL = 'claude-sonnet-5';
+const { strongModel, DEFAULT_GAP_WEIGHTS, cleanGapWeights } = require('./config');
+const MODEL = () => strongModel('EMAIL_MODEL');
 
 const EMAIL_TOOL = {
   name: 'write_email',
@@ -24,19 +25,6 @@ const EMAIL_TOOL = {
     additionalProperties: false,
   },
 };
-
-// Who the email is from — edit here (or lift to env vars) to rebrand.
-const SENDER = {
-  name: 'John Albano',
-  company: 'OmniGrid Digital',
-  site: 'omnigriddigital.ca',
-  city: 'Toronto',
-};
-
-// Fallback ranking when a gap arrives without its own `sev` (older/hand-built callers) — mirrors
-// detectGaps() in src/helpers.js. Prefer the gap's own `sev` when present: weak_site's severity
-// varies with how many site issues were found, so a static table can't rank it accurately.
-const GAP_SEV = { unanswered: 0.60, no_website: 0.70, odd_status: 0.60, weak_site: 0.40, low_rating: 0.28, few_reviews: 0.16 };
 
 // A distinct pitch angle per primary gap. The low_rating angle is deliberately tactful — never
 // criticise their rating. weak_site references the specific issues passed in `facts` rather than
@@ -79,31 +67,33 @@ const ANGLES = {
     'details beyond it. Offer one useful idea for free that relates to it, then make the single ask.',
 };
 
-// The saved Client Hunter brief can override who the email is from. Only plain, length-capped
-// strings are accepted; anything else falls back to the defaults above.
-function senderFrom(override) {
-  const clean = (v, d) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 80) : d);
-  const o = override && typeof override === 'object' ? override : {};
-  return {
-    name: clean(o.name, SENDER.name),
-    company: clean(o.company, SENDER.company),
-    site: clean(o.site, SENDER.site),
-    city: clean(o.city, SENDER.city),
-  };
+// Who the email is from comes from the user's saved Client Hunter brief (the browser sends it with the
+// request). There is deliberately no built-in default: without a name and company we refuse rather
+// than sign an email as someone else. Only plain, length-capped strings are accepted.
+function senderFrom(sender) {
+  const clean = (v) => (typeof v === 'string' ? v.trim().slice(0, 80) : '');
+  const o = sender && typeof sender === 'object' ? sender : {};
+  const out = { name: clean(o.name), company: clean(o.company), site: clean(o.site), city: clean(o.city) };
+  if (!out.name || !out.company) {
+    throw Object.assign(new Error('Add your name and company first — Client Hunter → the "Your name / Company" fields — so emails are signed correctly.'), { status: 400 });
+  }
+  return out;
 }
 
-function primaryGap(gaps) {
+// `weights` are the user's configured severities (Settings); gaps normally carry their own `sev`.
+function primaryGap(gaps, weights) {
   if (!Array.isArray(gaps) || !gaps.length) return null;
-  return [...gaps].sort((a, b) => (b.sev ?? GAP_SEV[b.type] ?? 0) - (a.sev ?? GAP_SEV[a.type] ?? 0))[0];
+  const w = { ...DEFAULT_GAP_WEIGHTS, ...cleanGapWeights(weights) };
+  return [...gaps].sort((a, b) => (b.sev ?? w[b.type] ?? 0) - (a.sev ?? w[a.type] ?? 0))[0];
 }
 
-async function generateEmailDraft({ lead, variant = 0, sender } = {}) {
-  const SENDER_ = senderFrom(sender);
+async function generateEmailDraft({ lead, variant = 0, sender, gapWeights } = {}) {
   const key = process.env.ANTHROPIC_API_KEY;
   if (!key) throw Object.assign(new Error('ANTHROPIC_API_KEY not configured on the server'), { status: 500 });
   if (!lead || !lead.name) throw Object.assign(new Error('Missing lead'), { status: 400 });
+  const SENDER_ = senderFrom(sender);
 
-  const gap = primaryGap(lead.gaps);
+  const gap = primaryGap(lead.gaps, gapWeights);
   const angleKey = gap ? gap.type : (lead.website ? 'few_reviews' : 'no_website');
   const angle = ANGLES[angleKey] || ANGLES.no_website;
 
@@ -121,7 +111,7 @@ async function generateEmailDraft({ lead, variant = 0, sender } = {}) {
   ].filter(Boolean).join('\n');
 
   const system =
-    `You write short, specific B2B outreach emails for ${SENDER_.company}, a ${SENDER_.city} digital ` +
+    `You write short, specific B2B outreach emails for ${SENDER_.company}, ${SENDER_.city ? 'a ' + SENDER_.city + '-based' : 'a'} digital ` +
     `agency that builds booking-ready websites and review / follow-up automation for local ` +
     `businesses. You are writing to a business found on Google Places.\n\n` +
     `RULES:\n` +
@@ -132,7 +122,7 @@ async function generateEmailDraft({ lead, variant = 0, sender } = {}) {
     `- Make exactly one ask: either a quick 10-minute call this week OR a free mockup — never both.\n` +
     `- Never invent facts, names, numbers, or claims. Use only what is given below.\n` +
     `- No "I hope this email finds you well", no hype words ("game-changer", "revolutionary"), no emoji.\n` +
-    `- Sign off exactly as:\n${SENDER_.name}\n${SENDER_.company}\n${SENDER_.site}\n\n` +
+    `- Sign off exactly as:\n${[SENDER_.name, SENDER_.company, SENDER_.site].filter(Boolean).join('\n')}\n\n` +
     `ANGLE FOR THIS LEAD:\n${angle}\n\n` +
     `Return the email by calling the write_email tool: the subject line in "subject" and the email ` +
     `body (including the sign-off) in "body".`;
@@ -152,7 +142,7 @@ async function generateEmailDraft({ lead, variant = 0, sender } = {}) {
     let msg;
     try {
       msg = await client.messages.create({
-        model: MODEL,
+        model: MODEL(),
         max_tokens: 1024,
         output_config: { effort: 'low' },
         system,
@@ -165,7 +155,7 @@ async function generateEmailDraft({ lead, variant = 0, sender } = {}) {
         status: (err && err.status) || 502,
       });
     }
-    trackUsage(MODEL, msg);
+    trackUsage(MODEL(), msg);
     if (msg.stop_reason === 'refusal') {
       throw Object.assign(new Error('Claude declined to draft this email'), { status: 422 });
     }
@@ -181,7 +171,7 @@ async function generateEmailDraft({ lead, variant = 0, sender } = {}) {
   const subject = result.subject.trim().slice(0, 200);
   const body = result.body.trim();
 
-  return { subject, body, angle: angleKey, model: MODEL };
+  return { subject, body, angle: angleKey, model: MODEL() };
 }
 
 module.exports = { generateEmailDraft };

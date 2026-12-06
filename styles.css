@@ -384,9 +384,9 @@
 
   /* ---- Reps ---- */
   .repgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
-  .pkgrow{display:flex;gap:8px;align-items:center;margin-bottom:8px}
-  .pkgrow .emsubj{margin:0}
-  .pkgrow .pkgname{flex:1;min-width:0}
+  .pkgrow,.strow{display:flex;gap:8px;align-items:center;margin-bottom:8px}
+  .pkgrow .emsubj,.strow .emsubj{margin:0}
+  .pkgrow .pkgname,.strow .stcat,.strow .stterm{flex:1;min-width:0}
   .pkgrow .pkgprice{width:110px;flex:none}
   .probrow{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px;font-size:13px}
   .probrow input{width:84px;margin:0;display:inline-block}

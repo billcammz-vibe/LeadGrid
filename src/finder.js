@@ -4,7 +4,7 @@
 // proxy calls.
 import {$,esc,escAttr,jsArg,scorePill,placeToBusiness,gapChips,MIN_REVIEWS} from './helpers.js';
 import {ic} from './icons.js';
-import {SEARCH_TYPES,AREA_SUGGESTIONS,GAP_TYPES,addedProspects,state,setLivePool,LEADS} from './state.js';
+import {SETTINGS,GAP_TYPES,addedProspects,state,setLivePool,LEADS} from './state.js';
 import {apiFetch,dbError} from './sb.js';
 import {pickRepForNewLead,alreadyInCRM,saveNewLead} from './data.js';
 import {updateBadges} from './router.js';
@@ -16,7 +16,7 @@ import {updateBadges} from './router.js';
 export function renderAreaSuggest(showAll){
   const el=$('#areaSuggest'), input=$('#farea'); if(!el||!input)return;
   const q=showAll?'':input.value.trim().toLowerCase();
-  const matches=AREA_SUGGESTIONS.filter(a=>!q||a.toLowerCase().includes(q));
+  const matches=SETTINGS.areas.filter(a=>!q||a.toLowerCase().includes(q));
   if(!matches.length){el.classList.remove('open');el.innerHTML='';return;}
   el.innerHTML=matches.map(a=>`<button type="button" onmousedown="event.preventDefault();pickArea(${jsArg(a)})">${esc(a)}</button>`).join('');
   el.classList.add('open');
@@ -44,7 +44,7 @@ export function renderFinder(){
         <button class="btn" id="findbtn" onclick="runFinder()">${ic('search','#fff')} Find leads</button>
       </div>
     </div>
-    <div id="finderresults"><div class="empty">${ic('search','#5C6E8A',40)}<div>Enter an area and run a search.</div><div style="font-size:12px;margin-top:4px">Searches ${SEARCH_TYPES.length} common types of business — or just the one you type — and keeps only ones with a phone number, ${MIN_REVIEWS}+ reviews, and a review that complains customers got no reply, no answer, or couldn't book — scored by how many complaints × how much demand. Google shows at most 5 reviews per business, so some qualifying businesses will be missed.</div></div></div>`;
+    <div id="finderresults"><div class="empty">${ic('search','#5C6E8A',40)}<div>Enter an area and run a search.</div><div style="font-size:12px;margin-top:4px">Searches ${SETTINGS.searchTypes.length} common types of business — or just the one you type — and keeps only ones with a phone number, ${MIN_REVIEWS}+ reviews, and a review that complains customers got no reply, no answer, or couldn't book — scored by how many complaints × how much demand. Google shows at most 5 reviews per business, so some qualifying businesses will be missed.</div></div></div>`;
 }
 
 /* ---- Google Places API (New) — searchText, via our /api/places-search proxy ---- */
@@ -81,10 +81,10 @@ export async function runFinder(){
   out.innerHTML='<div class="empty">'+ic('search','#5C6E8A',34)+`<div>Searching for ${esc(catScopeLabel())} in ${esc(area)}…</div></div>`;
   try{
     // A typed business type searches just that (any type Google knows); otherwise query every
-    // type in SEARCH_TYPES in parallel. Each hit is labelled from its own Google Places types
+    // type in SETTINGS.searchTypes in parallel. Each hit is labelled from its own Google Places types
     // (inferCategory), falling back to the label of whichever query found it.
     const typed=($('#ftype').value||'').trim();
-    const queries=typed?[{cat:typed.charAt(0).toUpperCase()+typed.slice(1),term:typed}]:SEARCH_TYPES;
+    const queries=typed?[{cat:typed.charAt(0).toUpperCase()+typed.slice(1),term:typed}]:SETTINGS.searchTypes;
     const batches=await Promise.allSettled(queries.map(q=>searchPlaces(`${q.term} in ${area}`).then(places=>({cat:q.cat,places}))));
     const failed=batches.filter(b=>b.status==='rejected');
     if(failed.length===batches.length)throw failed[0].reason||new Error('Places API request failed');

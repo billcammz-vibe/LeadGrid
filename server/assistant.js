@@ -11,7 +11,8 @@ const AnthropicClient = Anthropic.default || Anthropic;
 const { createClient } = require('@supabase/supabase-js');
 const { trackUsage } = require('./usage');
 
-const MODEL = process.env.ASSISTANT_MODEL || 'claude-sonnet-5';
+const { strongModel } = require('./config');
+const MODEL = () => strongModel('ASSISTANT_MODEL');
 const MAX_ITERATIONS = 8;            // hard cap on model<->tool round trips per question
 const MAX_HISTORY = 12;              // chat turns accepted from the browser
 const MAX_MESSAGE_CHARS = 2000;
@@ -287,13 +288,13 @@ async function runLoop({ create, db, messages, maxIterations = MAX_ITERATIONS })
     let msg;
     try {
       msg = await create({
-        model: MODEL, max_tokens: 1500, output_config: { effort: 'low' },
+        model: MODEL(), max_tokens: 1500, output_config: { effort: 'low' },
         system: SYSTEM(), tools: TOOLS, messages: convo,
       });
     } catch (err) {
       throw httpErr(err && err.message ? err.message : 'Claude request failed', (err && err.status) || 502);
     }
-    trackUsage(MODEL, msg);
+    trackUsage(MODEL(), msg);
     if (msg.stop_reason === 'refusal') throw httpErr('Claude declined to answer that', 422);
 
     if (msg.stop_reason === 'tool_use') {
@@ -315,7 +316,7 @@ async function runLoop({ create, db, messages, maxIterations = MAX_ITERATIONS })
 
     const answer = (msg.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('').trim();
     if (!answer) throw httpErr('Claude returned an empty answer', 502);
-    return { answer, toolCalls: used, model: MODEL, iterations: i + 1 };
+    return { answer, toolCalls: used, model: MODEL(), iterations: i + 1 };
   }
   throw httpErr(`The assistant needed more than ${maxIterations} steps and stopped. Try a narrower question.`, 502);
 }

@@ -34,8 +34,19 @@ unauthenticated at a much lower quota if you skip this — useful for a quick lo
 
 ### Claude
 `ANTHROPIC_API_KEY` from [console.anthropic.com](https://console.anthropic.com) — server-side only.
-Drafts the per-lead outreach email (`api/generate-email`, model `claude-sonnet-5`). Nothing sends
-automatically; drafts land in an editable box with copy / Gmail-compose actions.
+Drafts the per-lead outreach email (`api/generate-email`). Nothing sends automatically; drafts land in
+an editable box with copy / Gmail-compose actions.
+
+Models are configuration, not code (`server/config.js`): `CLAUDE_MODEL` (default `claude-sonnet-5`) and
+`CLAUDE_CHEAP_MODEL` (default `claude-haiku-5-5`) set the two tiers, and `HUNTER_MODEL`,
+`HUNTER_CHEAP_MODEL`, `EMAIL_MODEL`, `ASSISTANT_MODEL`, `REVIEW_SUMMARY_MODEL` override a single
+feature. Add any new model's price to `server/usage.js` too.
+
+**Your details and Finder lists are settings, not code.** The email sign-off (name, company, site,
+city) comes from the saved Client Hunter brief — there is no built-in default, so set it there before
+drafting emails. The Finder's business types, the area suggestions and the gap severity weights are
+edited in the app's **Settings** view and stored per user in Supabase (`workspace_settings`), starting
+from the values the app always used.
 
 ### Tavily
 `TAVILY_API_KEY` from [tavily.com](https://tavily.com) — social-link enrichment only.
