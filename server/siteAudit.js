@@ -3,6 +3,7 @@
 // the page for an online-booking link. Runs server-side because PSI calls take several seconds
 // and the key (when set) must never reach the browser; the booking scan mirrors extractSocials.js.
 const { cached } = require('./cache');
+const { safeFetch, checkPublicUrl } = require('./safeFetch');
 
 const AUDIT_TTL_MS = 24 * 60 * 60 * 1000; // a site's speed/mobile/https posture doesn't change hour to hour
 const LIGHTHOUSE_POOR_SCORE = 50; // Lighthouse's own red/"poor" cutoff (0-100 scale)
@@ -20,13 +21,9 @@ const BOOKING_PATTERNS = new RegExp(
 // positive gap, not a real absence.
 async function fetchBookingSignal(url) {
   try {
-    const res = await fetch(url, {
-      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; LeadGridBot/1.0)' },
-      redirect: 'follow',
-      signal: AbortSignal.timeout(8000),
-    });
+    const res = await safeFetch(url, { headers: { 'User-Agent': 'Mozilla/5.0 (compatible; LeadGridBot/1.0)' }, maxBytes: 1000000 });
     if (!res.ok) return null;
-    const html = await res.text();
+    const html = res.text;
     return BOOKING_PATTERNS.test(html);
   } catch {
     return null;
@@ -63,6 +60,8 @@ async function auditSite({ url } = {}) {
   const key = process.env.GOOGLE_PLACES_API_KEY || process.env.VITE_GOOGLE_API_KEY; // PSI is free but an API key raises the quota
   if (!url) throw Object.assign(new Error('Missing url'), { status: 400 });
   const norm = /^https?:\/\//i.test(url) ? url : 'https://' + url;
+  // Also stops PageSpeed (Google's servers) being pointed at a private address on our behalf.
+  await checkPublicUrl(norm);
 
   return cached('siteaudit:' + norm.toLowerCase(), AUDIT_TTL_MS, async () => {
     const [psi, booking] = await Promise.allSettled([runPageSpeed(norm, key), fetchBookingSignal(norm)]);

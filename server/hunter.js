@@ -5,8 +5,7 @@
 //   (Teardown rules on any "no") -> draft (first messages for the winners).
 // Nothing is ever sent or posted — this only reads public pages and drafts text. The Anthropic key
 // stays server-side. Every stage returns plain JSON.
-const dns = require('node:dns').promises;
-const net = require('node:net');
+const { safeFetch } = require('./safeFetch');
 const Anthropic = require('@anthropic-ai/sdk');
 const AnthropicClient = Anthropic.default || Anthropic;
 
@@ -165,46 +164,6 @@ async function ask({ system, user, search = false, maxTokens = 2500, effort = 'l
 
 /* ------------------------------------------------------- safe page fetching */
 
-function isPrivateIp(ip) {
-  if (net.isIPv4(ip)) {
-    const [a, b] = ip.split('.').map(Number);
-    return a === 10 || a === 127 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || a >= 224;
-  }
-  const v = ip.toLowerCase();
-  if (v === '::1' || v === '::') return true;
-  if (v.startsWith('fe8') || v.startsWith('fe9') || v.startsWith('fea') || v.startsWith('feb')) return true;
-  if (v.startsWith('fc') || v.startsWith('fd')) return true;
-  const mapped = v.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
-  return mapped ? isPrivateIp(mapped[1]) : false;
-}
-
-// The model chooses these URLs, so never let it point the server at internal addresses.
-async function assertPublicUrl(raw) {
-  let u;
-  try { u = new URL(raw); } catch { throw new Error('bad url'); }
-  if (!/^https?:$/.test(u.protocol)) throw new Error('bad protocol');
-  const host = u.hostname.replace(/^\[|\]$/g, '');
-  if (host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) throw new Error('private host');
-  const addrs = net.isIP(host) ? [{ address: host }] : await dns.lookup(host, { all: true });
-  if (!addrs.length || addrs.some((a) => isPrivateIp(a.address))) throw new Error('private address');
-  return u;
-}
-
-async function readCapped(res, cap) {
-  const reader = res.body && res.body.getReader ? res.body.getReader() : null;
-  if (!reader) return (await res.text()).slice(0, cap);
-  const dec = new TextDecoder();
-  let out = '';
-  while (out.length < cap) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    out += dec.decode(value, { stream: true });
-  }
-  try { await reader.cancel(); } catch { /* already closed */ }
-  return out.slice(0, cap);
-}
-
 function htmlToText(html) {
   return html
     .replace(/<(script|style|noscript|svg)[\s\S]*?<\/\1>/gi, ' ')
@@ -218,25 +177,14 @@ function htmlToText(html) {
 // "blocked" and left alone — we never retry with a different identity or try to get around it.
 async function openPage(url) {
   try {
-    let cur = await assertPublicUrl(url);
-    for (let hop = 0; hop < 4; hop++) {
-      const res = await fetch(cur, {
-        headers: { 'User-Agent': 'Mozilla/5.0 (compatible; LeadGridBot/1.0)', Accept: 'text/html,*/*;q=0.8' },
-        redirect: 'manual',
-        signal: AbortSignal.timeout(8000),
-      });
-      if (res.status >= 300 && res.status < 400 && res.headers.get('location')) {
-        cur = await assertPublicUrl(new URL(res.headers.get('location'), cur).toString());
-        continue;
-      }
-      if (res.status >= 200 && res.status < 300) {
-        const text = htmlToText(await readCapped(res, 400000)).slice(0, 1800);
-        return { url, ok: true, status: res.status, text };
-      }
-      const blocked = [401, 403, 406, 429, 451, 999].includes(res.status);
-      return { url, ok: false, status: res.status, blocked };
-    }
-    return { url, ok: false, status: 0, error: 'too many redirects' };
+    // safeFetch refuses private/internal addresses at connect time and on every redirect hop.
+    const res = await safeFetch(url, {
+      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; LeadGridBot/1.0)', Accept: 'text/html,*/*;q=0.8' },
+      maxBytes: 400000,
+    });
+    if (res.ok) return { url, ok: true, status: res.status, text: htmlToText(res.text).slice(0, 1800) };
+    const blocked = [401, 403, 406, 429, 451, 999].includes(res.status);
+    return { url, ok: false, status: res.status, blocked };
   } catch (err) {
     return { url, ok: false, status: 0, error: err && err.message ? err.message : 'failed' };
   }

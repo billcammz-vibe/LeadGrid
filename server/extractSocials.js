@@ -6,6 +6,7 @@
 // Never guesses a handle — returns null for anything it can't actually find.
 
 const { cached } = require('./cache');
+const { safeFetch } = require('./safeFetch');
 
 const SOCIALS_TTL_MS = 24 * 60 * 60 * 1000; // a business's Instagram/Facebook rarely changes day to day
 
@@ -100,13 +101,9 @@ async function resolveSocials({ url, name, city } = {}) {
 
   if (url) {
     try {
-      const res = await fetch(url, {
-        headers: { 'User-Agent': 'Mozilla/5.0 (compatible; LeadGridBot/1.0)' },
-        redirect: 'follow',
-        signal: AbortSignal.timeout(8000),
-      });
+      const res = await safeFetch(url, { headers: { 'User-Agent': 'Mozilla/5.0 (compatible; LeadGridBot/1.0)' }, maxBytes: 1000000 });
       if (res.ok) {
-        const html = await res.text();
+        const html = res.text;
         instagram = extractFromHtml(html, 'instagram.com', INSTAGRAM_SKIP, false);
         facebook = extractFromHtml(html, 'facebook.com', FACEBOOK_SKIP, true);
         if (instagram) instagramSource = 'site';
@@ -114,7 +111,8 @@ async function resolveSocials({ url, name, city } = {}) {
       } else {
         siteFailed = true;
       }
-    } catch {
+    } catch (err) {
+      if (err && err.blocked) throw err; // a private/internal address is a bad request, not a flaky site
       siteFailed = true;
     }
   }
