@@ -43,7 +43,7 @@ export function aiScaffold(){return `
     <div class="enrichnote">From the data saved on this lead — nothing is inferred.</div></div>
   <div class="dsec"><div class="st">What their reviews say <span class="aibadge">${ic('spark','#fff',10)} Claude</span></div>
     <div id="ai-review"></div></div>
-  <div class="dsec"><div class="aihead"><div class="st">Outreach email <span class="aibadge">${ic('spark','#fff',10)} Claude</span></div><button class="ai-regen" onclick="regenEmail()">${ic('spark','#4D9FFF',13)} Regenerate</button></div>
+  <div class="dsec"><div class="aihead"><div class="st">Outreach email <span class="aibadge">${ic('spark','#fff',10)} Claude</span></div><button class="ai-regen" data-action="regen-email">${ic('spark','#4D9FFF',13)} Regenerate</button></div>
     <div id="ai-email"></div></div>`;
 }
 const stars=n=>Math.max(0,Math.min(5,Math.round(+n||0)));
@@ -72,14 +72,14 @@ function recentReviews(l){
 function reviewPanel(l,state,detail){
   let main;
   if(state==='loading')main=skel(3)+`<div class="enrichnote">${ic('spark','#5C6E8A',12)} Claude is reading the reviews…</div>`;
-  else if(state==='error')main=`<div class="enrichnote"><span style="color:#F87171">${ic('x','#F87171',12)} Couldn’t summarise the reviews — ${esc(detail)}</span> · <a onclick="refreshReviewSummary()">Retry</a></div>`;
+  else if(state==='error')main=`<div class="enrichnote"><span style="color:#F87171">${ic('x','#F87171',12)} Couldn’t summarise the reviews — ${esc(detail)}</span> · <a data-action="refresh-reviews" style="cursor:pointer">Retry</a></div>`;
   else if(state==='few')main=`<div class="aitext" style="color:var(--muted)">Not enough reviews to summarise.</div><div class="enrichnote">${esc(usableReviews(l).length)} usable review${usableReviews(l).length===1?'':'s'} saved for this lead; at least ${MIN_REVIEWS} are needed. Nothing is guessed.</div>`;
-  else if(state==='none')main=`<div class="aitext" style="color:var(--muted)">Not enough reviews to summarise.</div><div class="enrichnote">The saved reviews don’t support any specific theme, so none is shown. <a onclick="refreshReviewSummary()">Re-check</a></div>`;
+  else if(state==='none')main=`<div class="aitext" style="color:var(--muted)">Not enough reviews to summarise.</div><div class="enrichnote">The saved reviews don’t support any specific theme, so none is shown. <a data-action="refresh-reviews" style="cursor:pointer">Re-check</a></div>`;
   else{
     const s=detail;
     main=(s.summary?`<div class="aitext">${esc(s.summary)}</div>`:'')+
       `<div class="themelist">${s.themes.map(sentimentChip).join('')}</div>`+
-      `<div class="enrichnote">${ic('spark','#22C55E',12)} ${coverageNote(l,s.reviewsUsed)} Quotes are verbatim. <a onclick="refreshReviewSummary()">Re-summarise</a></div>`;
+      `<div class="enrichnote">${ic('spark','#22C55E',12)} ${coverageNote(l,s.reviewsUsed)} Quotes are verbatim. <a data-action="refresh-reviews" style="cursor:pointer">Re-summarise</a></div>`;
   }
   return main+recentReviews(l);
 }
@@ -143,7 +143,7 @@ async function loadEmail(l){
 function renderEmailBox(l,subject,body,angle,model,error){
   const box=$('#ai-email'); if(!box)return;
   const note=error
-    ? `<span style="color:#F87171">${ic('x','#F87171',12)} ${esc(error)}</span> · <a onclick="regenEmail()" style="cursor:pointer">Retry</a>`
+    ? `<span style="color:#F87171">${ic('x','#F87171',12)} ${esc(error)}</span> · <a data-action="regen-email" style="cursor:pointer">Retry</a>`
     : `${ic('spark','#22C55E',12)} Claude${model?' ('+esc(model)+')':''}${angle&&ANGLE_LABEL[angle]?' · angle: '+ANGLE_LABEL[angle]:''} · edit before sending`;
   box.innerHTML=`
     <div class="emailbox">
@@ -151,9 +151,9 @@ function renderEmailBox(l,subject,body,angle,model,error){
       <input id="ai-subj" class="emsubj" value="${escAttr(subject)}">
       <textarea id="ai-body" class="embody" rows="12">${esc(body)}</textarea>
       <div class="emacts">
-        <button class="btn" onclick="sendGmail()">${ic('mail','#fff',15)} Open in Gmail</button>
-        <button class="btn ghost" onclick="sendDefault()">${ic('mail')} Default mail</button>
-        <button class="btn ghost" id="copybtn" onclick="copyEmail()">Copy</button>
+        <button class="btn" data-action="send-gmail">${ic('mail','#fff',15)} Open in Gmail</button>
+        <button class="btn ghost" data-action="send-default">${ic('mail')} Default mail</button>
+        <button class="btn ghost" id="copybtn" data-action="copy-email">Copy</button>
       </div>
       <div class="enrichnote" style="margin-top:2px">${note}</div>
     </div>`;
