@@ -1,13 +1,14 @@
 // Reps view: per-rep performance cards + the add/edit rep modal.
-import {$,repById,money,isValued,esc,jsArg,safeColor} from './helpers.js';
+import {$,repById,money,isValued,esc,escAttr,safeColor} from './helpers.js';
 import {LEADS,REPS,EVENTS,state} from './state.js';
 import {ic} from './icons.js';
 import {sb,dbError} from './sb.js';
-import {renderRepFilter,render} from './router.js';
+import {renderRepFilter,render,go} from './router.js';
+import {delegate} from './actions.js';
 
 export function renderReps(){
   $('#v-reps').innerHTML=`<div class="viewhead"><div><div class="t">Sales Reps</div><div class="s">Team performance and territory load</div></div>
-    <button class="btn" onclick="openRepModal()">${ic('plus','#fff')} Add rep</button></div>
+    <button class="btn" data-action="new-rep">${ic('plus','#fff')} Add rep</button></div>
     <div class="repgrid">${REPS.map(r=>{
       const rl=LEADS.filter(l=>l.rep===r.id);
       const won=rl.filter(l=>l.stage==='won');
@@ -18,7 +19,7 @@ export function renderReps(){
       const load=Math.min(rl.length/8*100,100);
       return `<div class="repcard">
         <div class="rh"><div class="rav" style="background:${safeColor(r.color)}">${esc(r.init)}</div><div class="rn"><b>${esc(r.name)}</b><small>${esc(r.area)}</small></div>
-          <button class="btn ghost" style="padding:6px 10px;margin-left:auto" title="Edit rep" onclick="openRepModal(${jsArg(r.id)})">${ic('badge','',14)}</button></div>
+          <button class="btn ghost" style="padding:6px 10px;margin-left:auto" title="Edit rep" data-action="edit-rep" data-id="${escAttr(r.id)}">${ic('badge','',14)}</button></div>
         <div class="repstats">
           <div class="rst"><div class="v">${rl.length}</div><div class="l">active leads</div></div>
           <div class="rst"><div class="v">${money(pipe)}</div><div class="l">pipeline${unvalued?` · ${unvalued} unvalued`:''}</div></div>
@@ -27,7 +28,7 @@ export function renderReps(){
         </div>
         <div style="font-size:11px;color:var(--muted);display:flex;justify-content:space-between"><span>Capacity</span><span>${Math.round(load)}%</span></div>
         <div class="repbar"><i style="width:${load}%"></i></div>
-        <button class="btn ghost" style="width:100%;justify-content:center;margin-top:14px" onclick="state.rep=${jsArg(r.id)};go('crm')">View ${esc(String(r.name).split(' ')[0])}'s leads</button>
+        <button class="btn ghost" style="width:100%;justify-content:center;margin-top:14px" data-action="view-rep-leads" data-id="${escAttr(r.id)}">View ${esc(String(r.name).split(' ')[0])}'s leads</button>
       </div>`;
     }).join('')}</div>`;
 }
@@ -84,3 +85,14 @@ export function deleteRepFromModal(){
   render(state.view);
   sb.from('reps').delete().eq('id',id).then(({error})=>{if(error)dbError('Failed to delete rep — '+error.message);});
 }
+
+delegate($('#v-reps'),{
+  'new-rep':()=>openRepModal(),
+  'edit-rep':({id})=>openRepModal(id),
+  'view-rep-leads':({id})=>{state.rep=id;go('crm');},
+});
+delegate($('#repModal'),{
+  'close-rep':()=>closeRepModal(),
+  'save-rep':()=>saveRepModal(),
+  'delete-rep':()=>deleteRepFromModal(),
+});
