@@ -1,8 +1,8 @@
 // Lead detail drawer + the shared confirm modal.
-import {$,leadById,repById,pill,scorePill,money,hash,gapChips,esc,escAttr,jsArg,safeHref,timeAgo} from './helpers.js';
+import {$,leadById,repById,pill,scorePill,money,gapChips,esc,escAttr,jsArg,safeHref,timeAgo} from './helpers.js';
 import {STAGES} from './state.js';
 import {ic} from './icons.js';
-import {aiScaffold,renderAI,setCurLead,setAiSeed} from './outreach.js';
+import {aiScaffold,renderAI,setCurLead} from './outreach.js';
 import {deleteLead} from './data.js';
 import {historyFor,HISTORY_KINDS} from './history.js';
 
@@ -30,7 +30,7 @@ function siteRow(l){
 
 export function openLead(id){
   const l=leadById(id),r=repById(l.rep);
-  setCurLead(id); const seed=hash(l.name)%2; setAiSeed(seed);
+  setCurLead(id);
   const flow=STAGES.filter(s=>s.id!=='lost');
   const nextAtVal=l.nextActionAt?String(l.nextActionAt).slice(0,10):'';
   const hist=historyFor(l.id);
@@ -78,7 +78,7 @@ export function openLead(id){
       </div>
       <div class="dsec"><button class="btn danger-ghost" style="width:100%;justify-content:center" onclick="askDeleteLead(${lid})">${ic('trash')} Delete lead</button></div>
     </div>`;
-  renderAI(l,seed);
+  renderAI(l);
   $('#drawer').classList.add('open');
 }
 export function closeDrawer(){$('#drawer').classList.remove('open');}
