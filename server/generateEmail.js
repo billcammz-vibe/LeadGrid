@@ -6,6 +6,7 @@
 const Anthropic = require('@anthropic-ai/sdk');
 const AnthropicClient = Anthropic.default || Anthropic;
 const { validate } = require('./schema');
+const { trackUsage } = require('./usage');
 
 const MODEL = 'claude-sonnet-5';
 
@@ -164,6 +165,7 @@ async function generateEmailDraft({ lead, variant = 0, sender } = {}) {
         status: (err && err.status) || 502,
       });
     }
+    trackUsage(MODEL, msg);
     if (msg.stop_reason === 'refusal') {
       throw Object.assign(new Error('Claude declined to draft this email'), { status: 422 });
     }

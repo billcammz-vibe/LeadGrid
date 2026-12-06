@@ -14,6 +14,7 @@ const AnthropicClient = Anthropic.default || Anthropic;
 const crypto = require('node:crypto');
 const { cached } = require('./cache');
 const { validate } = require('./schema');
+const { trackUsage } = require('./usage');
 
 const MODEL = process.env.REVIEW_SUMMARY_MODEL || 'claude-haiku-5-5';
 const MIN_REVIEWS = 3;          // Google returns at most 5 per place; one or two aren't a "theme"
@@ -147,6 +148,7 @@ async function summarizeReviews({ leadId, name, cat, reviews } = {}) {
       } catch (err) {
         throw httpErr(err && err.message ? err.message : 'Claude request failed', (err && err.status) || 502);
       }
+      trackUsage(MODEL, msg);
       if (msg.stop_reason === 'refusal') throw httpErr('Claude declined to summarise these reviews', 422);
       const use = (msg.content || []).find((b) => b.type === 'tool_use' && b.name === SUMMARY_TOOL.name);
       const problem = !use ? 'no tool result' : msg.stop_reason === 'max_tokens' ? 'the reply was cut off' : validate(SUMMARY_TOOL.input_schema, use.input);
