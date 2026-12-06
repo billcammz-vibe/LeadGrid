@@ -6,6 +6,7 @@
 // Nothing is ever sent or posted — this only reads public pages and drafts text. The Anthropic key
 // stays server-side. Every stage returns plain JSON.
 const { safeFetch } = require('./safeFetch');
+const { validate } = require('./schema');
 const Anthropic = require('@anthropic-ai/sdk');
 const AnthropicClient = Anthropic.default || Anthropic;
 
@@ -55,6 +56,44 @@ const REMOVAL_CODES = {
   unverifiable: "the proof link couldn't be opened to check",
 };
 
+/* ------------------------------------------------------- structured results */
+// Every stage hands its result back by calling one of these tools (tool_choice forces it), so the
+// shape is guaranteed by the API instead of being dug out of prose. The result is still checked
+// against the schema in ask(), and the per-stage clipping/filtering below still applies.
+const str = { type: 'string' };
+const tool = (name, description, properties) => ({
+  name, description, strict: true,
+  input_schema: { type: 'object', properties, required: Object.keys(properties), additionalProperties: false },
+});
+const arrayOf = (properties) => ({ type: 'array', items: { type: 'object', properties, required: Object.keys(properties), additionalProperties: false } });
+
+const TOOLS = {
+  scout: tool('submit_leads', 'Submit the leads you found (an empty list if none).', {
+    leads: arrayOf({
+      name: str, link: str, need: { ...str, description: 'what they need, one line' }, contact: { ...str, description: 'public contact route' },
+      proof: arrayOf({ url: str, shows: str, date: { ...str, description: 'YYYY-MM-DD, or YYYY-MM' } }),
+    }),
+  }),
+  teardown: tool('submit_verdicts', 'Submit one verdict per lead id.', {
+    verdicts: arrayOf({ id: str, keep: { type: 'boolean' }, code: { type: 'string', enum: ['none', ...Object.keys(REMOVAL_CODES).filter((c) => c !== 'unverifiable')] }, reason: str }),
+  }),
+  judge: tool('submit_scores', 'Submit one score per lead id.', {
+    scores: arrayOf({ id: str, score: { type: 'integer', description: '1 to 10' }, why: str }),
+  }),
+  vote: tool('submit_ranking', 'Submit your top picks, best first.', {
+    ranking: { type: 'array', items: str }, why: str,
+  }),
+  final: tool('submit_answer', 'Submit your yes/no answer.', {
+    answer: { type: 'string', enum: ['yes', 'no'] }, leadId: { ...str, description: 'id of the weak lead, or empty string if yes' }, reason: { ...str, description: 'required if no, else empty string' },
+  }),
+  ruling: tool('submit_rulings', 'Submit one ruling per objected-to lead.', {
+    rulings: arrayOf({ leadId: str, agree: { type: 'boolean' }, why: str }),
+  }),
+  draft: tool('submit_drafts', 'Submit one message per lead id.', {
+    drafts: arrayOf({ id: str, message: str }),
+  }),
+};
+
 /* ---------------------------------------------------------------- helpers */
 
 const httpErr = (message, status) => Object.assign(new Error(message), { status });
@@ -78,21 +117,6 @@ function requireBrief(brief) {
   if (!brief || !clip(brief.offer, 5) || !clip(brief.idealClient, 3) || !clip(brief.area, 2)) {
     throw httpErr('The brief needs an offer, an ideal client and an area', 400);
   }
-}
-
-// Pulls the first JSON object out of a model reply (fenced or bare).
-function parseJson(text) {
-  const t = String(text || '');
-  const fenced = t.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  const candidates = [fenced && fenced[1], t];
-  for (const c of candidates) {
-    if (!c) continue;
-    const start = c.indexOf('{');
-    const end = c.lastIndexOf('}');
-    if (start < 0 || end <= start) continue;
-    try { return JSON.parse(c.slice(start, end + 1)); } catch { /* try next */ }
-  }
-  throw httpErr('Claude returned a reply that was not valid JSON', 502);
 }
 
 function normUrl(u) {
@@ -126,40 +150,75 @@ function client() {
   return _client;
 }
 
-// One Claude call, optionally with web search. Handles `pause_turn` (a long search turn the API
-// hands back to be continued). Returns the final text plus every URL the search actually returned,
-// so scouts can't cite a link that never came out of a real search.
-async function ask({ system, user, search = false, maxTokens = 2500, effort = 'low', model = MODEL }) {
+// One Claude call that returns its result through `tool` (see TOOLS). Optionally with web search, in
+// which case the model may search first and then submit; `pause_turn` (a long search turn the API
+// hands back to be continued) is handled. Returns { data, seen }: `data` is the schema-validated tool
+// input and `seen` is every URL the search actually returned, so scouts can't cite a link that never
+// came out of a real search. Invalid or missing results get ONE retry with the problem spelled out;
+// after that the error is flagged `structured` so a caller can decide how to degrade.
+async function ask({ system, user, tool, search = false, maxTokens = 2500, effort = 'low', model = MODEL }) {
   const messages = [{ role: 'user', content: user }];
   const seen = new Set();
-  let msg;
-  for (let turn = 0; turn < 4; turn++) {
+  const forced = { type: 'tool', name: tool.name };
+
+  async function call(choice) {
     try {
-      msg = await client().messages.create({
+      return await client().messages.create({
         model,
         max_tokens: maxTokens,
         output_config: { effort },
         system,
         messages,
-        ...(search ? { tools: [WEB_SEARCH_TOOL] } : {}),
+        tools: search ? [WEB_SEARCH_TOOL, tool] : [tool],
+        tool_choice: choice,
       });
     } catch (err) {
       throw httpErr(err && err.message ? err.message : 'Claude request failed', (err && err.status) || 502);
     }
+  }
+  const noteSearches = (msg) => {
     for (const block of msg.content || []) {
       if (block.type === 'web_search_tool_result' && Array.isArray(block.content)) {
         block.content.forEach((r) => { const n = r && r.url && normUrl(r.url); if (n) seen.add(n); });
       }
     }
+  };
+  const structuredErr = (why) => Object.assign(httpErr(`Claude did not return a usable result (${why})`, 502), { structured: true });
+
+  // Searching scouts may answer in prose first, so they get to search freely and are then pushed to submit.
+  let msg = await call(search ? { type: 'auto' } : forced);
+  for (let turn = 0; turn < 4; turn++) {
+    noteSearches(msg);
     if (msg.stop_reason === 'pause_turn') {
       messages.push({ role: 'assistant', content: msg.content });
+      msg = await call(search ? { type: 'auto' } : forced);
       continue;
     }
     break;
   }
+  noteSearches(msg);
   if (msg.stop_reason === 'refusal') throw httpErr('Claude declined this step', 422);
-  const text = (msg.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('').trim();
-  return { text, seen };
+
+  const find = (m) => (m.content || []).find((b) => b.type === 'tool_use' && b.name === tool.name);
+  let use = find(msg);
+  if (!use) {
+    // Ended without submitting (a searching scout that just wrote its findings): ask for the result, forced.
+    messages.push({ role: 'assistant', content: msg.content }, { role: 'user', content: 'Now submit your final result by calling the tool.' });
+    msg = await call(forced);
+    noteSearches(msg);
+    use = find(msg);
+  }
+  for (let attempt = 0; ; attempt++) {
+    if (msg.stop_reason === 'refusal') throw httpErr('Claude declined this step', 422);
+    const problem = !use ? 'no tool result' : msg.stop_reason === 'max_tokens' ? 'the reply was cut off' : validate(tool.input_schema, use.input);
+    if (!problem) return { data: use.input, seen };
+    if (attempt >= 1 || !use) throw structuredErr(problem);
+    messages.push({ role: 'assistant', content: msg.content },
+      { role: 'user', content: [{ type: 'tool_result', tool_use_id: use.id, is_error: true, content: `Invalid result: ${problem}. Call the tool again with a valid, complete result.` }] });
+    msg = await call(forced);
+    noteSearches(msg);
+    use = find(msg);
+  }
 }
 
 /* ------------------------------------------------------- safe page fetching */
@@ -219,20 +278,24 @@ async function scoutStage({ brief, scoutId, avoid = [], lessons = '' }) {
     `(YYYY-MM-DD, or YYYY-MM if only the month is known).\n` +
     `- Prefer fresh signals (last 30 days) and small-to-mid businesses that could afford the user's price.\n` +
     `- Fewer, real leads beat more, weak ones. Return an empty list if you find none.\n\n` +
-    `Reply with ONLY this JSON:\n` +
-    `{"leads":[{"name":"","link":"https://...","need":"what they need, one line","proof":[{"url":"https://...","shows":"what it shows","date":"YYYY-MM-DD"}],"contact":"public contact route"}]}`;
+    `When you are done searching, return your result by calling the submit_leads tool (links as full https:// URLs).`;
 
   const extra =
     (avoid.length ? `\n\nAlready found (do not return these again):\n${avoid.slice(0, 60).map((a) => '- ' + clip(a, 120)).join('\n')}` : '') +
     (lessons ? `\n\nThe Teardown critic removed earlier leads. Learn from this and search differently:\n${clip(lessons, 1200)}` : '');
 
-  const { text, seen } = await ask({
-    system, search: true, maxTokens: 3000, effort: 'medium',
-    user: `${briefText(brief)}\n\nFind leads for your signal.${extra}`,
-  });
-
-  let parsed;
-  try { parsed = parseJson(text); } catch { return { scoutId: scout.id, scout: scout.name, leads: [], dropped: 0, note: 'Scout returned no usable list' }; }
+  let result;
+  try {
+    result = await ask({
+      system, tool: TOOLS.scout, search: true, maxTokens: 3000, effort: 'medium',
+      user: `${briefText(brief)}\n\nFind leads for your signal.${extra}`,
+    });
+  } catch (err) {
+    // One scout failing to produce a usable result must not sink the other seven.
+    if (err && err.structured) return { scoutId: scout.id, scout: scout.name, leads: [], dropped: 0, note: 'Scout returned no usable list' };
+    throw err;
+  }
+  const { data: parsed, seen } = result;
   const raw = Array.isArray(parsed.leads) ? parsed.leads : [];
 
   let dropped = 0;
@@ -243,7 +306,7 @@ async function scoutStage({ brief, scoutId, avoid = [], lessons = '' }) {
       .map((p) => ({ url: p && normUrl(p.url), shows: clip(p && p.shows, 240), date: clip(p && p.date, 20) }))
       .filter((p) => p.url && seen.has(p.url));
     const contact = clip(l && l.contact, 200);
-    const looksLikePhone = /^[+\d][\d\s().-]{6,}$/.test(contact);
+    const looksLikePhone = /^[+(\d][\d\s().+-]{6,}$/.test(contact); // also catches "(416) 555-0199"
     if (!l || !clip(l.name, 2) || !link || !clip(l.need, 3) || !proof.length || !contact || looksLikePhone) { dropped++; continue; }
     leads.push({
       id: `s${scout.id}-${leads.length + 1}`,
@@ -292,15 +355,13 @@ async function teardownStage({ brief, leads }) {
       Object.entries(REMOVAL_CODES).filter(([c]) => c !== 'unverifiable').map(([c, d]) => `- ${c}: ${d}`).join('\n') +
       `\nBe sceptical: keep a lead only when the fetched text really supports the claim and the signal is ` +
       `within 60 days. A proof link marked [could not be opened] is no evidence on its own.\n\n` +
-      `Reply with ONLY this JSON, one entry per lead id: ` +
-      `{"verdicts":[{"id":"","keep":true,"code":"none or one of: ${Object.keys(REMOVAL_CODES).filter((c) => c !== 'unverifiable').join(', ')}","reason":"one line"}]}`;
+      `Return one verdict per lead id by calling the submit_verdicts tool (code "none" when you keep the lead).`;
     const body = forClaude.map(({ lead: l, pages }) =>
       `LEAD ${l.id}: ${l.name} (${l.link})\nClaimed need: ${l.need}\nContact: ${l.contact}\nScout: ${l.scout}\n` +
       (l.proof || []).map((p) => `Proof claimed: ${p.url} — "${p.shows}" (${p.date})`).join('\n') + '\n' +
       pages.map((p) => `Fetched ${p.url}: ${p.ok ? `[opened] ${p.text || '(no text)'}` : '[could not be opened]'}`).join('\n')
     ).join('\n\n---\n\n');
-    const { text } = await ask({ system, user: `${briefText(brief)}\n\n${body}`, maxTokens: 2500, model: CHEAP_MODEL });
-    const parsed = parseJson(text);
+    const { data: parsed } = await ask({ system, tool: TOOLS.teardown, user: `${briefText(brief)}\n\n${body}`, maxTokens: 2500, model: CHEAP_MODEL });
     const byId = new Map((parsed.verdicts || []).map((v) => [String(v.id), v]));
     forClaude.forEach(({ lead }) => {
       const v = byId.get(lead.id);
@@ -319,9 +380,8 @@ async function judgeStage({ brief, leads, judge }) {
   const system =
     `You are the ${judge.toUpperCase()} judge. Score every surviving lead from 1 to 10 on one question only — ` +
     `${JUDGES[judge]}\nUse only the evidence given. One line of reasoning per lead.\n` +
-    `Reply with ONLY this JSON: {"scores":[{"id":"","score":7,"why":"one line"}]}`;
-  const { text } = await ask({ system, user: `${briefText(brief)}\n\n${packText(leads)}`, maxTokens: 3000, model: CHEAP_MODEL });
-  const parsed = parseJson(text);
+    `Return your scores by calling the submit_scores tool (score is a whole number from 1 to 10).`;
+  const { data: parsed } = await ask({ system, tool: TOOLS.judge, user: `${briefText(brief)}\n\n${packText(leads)}`, maxTokens: 3000, model: CHEAP_MODEL });
   const byId = new Map((parsed.scores || []).map((s) => [String(s.id), s]));
   const scores = leads.map((l) => {
     const s = byId.get(l.id);
@@ -350,9 +410,8 @@ async function voteStage({ brief, leads, voter }) {
     `best next paying client. You vote ALONE and have not seen any other ballot. Rank your top 3 leads ` +
     `(best first) from the pack — the ones most likely to actually pay the user. Weigh the proof, the ` +
     `Teardown's notes and the judges' scores, but use your own judgment. If there are fewer than 3 leads, ` +
-    `rank them all.\nReply with ONLY this JSON: {"ranking":["id","id","id"],"why":"one sentence"}`;
-  const { text } = await ask({ system, user: `${briefText(brief)}\n\n${packText(pack)}`, maxTokens: 600, model: CHEAP_MODEL });
-  const parsed = parseJson(text);
+    `rank them all.\nReturn your ballot by calling the submit_ranking tool (lead ids, best first, plus one sentence of why).`;
+  const { data: parsed } = await ask({ system, tool: TOOLS.vote, user: `${briefText(brief)}\n\n${packText(pack)}`, maxTokens: 600, model: CHEAP_MODEL });
   let ranking = [...new Set((Array.isArray(parsed.ranking) ? parsed.ranking : []).map(String))].filter((id) => ids.has(id)).slice(0, 3);
   // A scout may not rank its own lead first: move it down a place.
   const own = new Set(leads.filter((l) => voter && voter.scoutId && l.scoutId === voter.scoutId).map((l) => l.id));
@@ -367,9 +426,8 @@ async function finalStage({ brief, leads, voter }) {
     `these leads as the user's top picks. Answer for yourself, alone: "Would you stake your name on these ` +
     `${leads.length} paying?" Say "no" if any one of them is unlikely to pay, and name which lead and why. ` +
     `Say "yes" only if you would genuinely stake your name on all of them.\n` +
-    `Reply with ONLY this JSON: {"answer":"yes or no","leadId":"id of the weak lead, or empty if yes","reason":"required if no"}`;
-  const { text } = await ask({ system, user: `${briefText(brief)}\n\n${packText(leads)}`, maxTokens: 500, model: CHEAP_MODEL });
-  const parsed = parseJson(text);
+    `Return your answer by calling the submit_answer tool (leadId and reason are empty strings if yes).`;
+  const { data: parsed } = await ask({ system, tool: TOOLS.final, user: `${briefText(brief)}\n\n${packText(leads)}`, maxTokens: 500, model: CHEAP_MODEL });
   const no = String(parsed.answer).toLowerCase().startsWith('n');
   const ids = new Set(leads.map((l) => l.id));
   return {
@@ -387,12 +445,11 @@ async function rulingStage({ brief, leads, objections }) {
     `You are the Teardown. Some team members said "no" to a lead in the top picks. For each objection, ` +
     `decide if you AGREE with the reason (it is a real problem that would stop this lead paying) or not. ` +
     `Be rigorous: agree only when the reason is supported by the evidence.\n` +
-    `Reply with ONLY this JSON: {"rulings":[{"leadId":"","agree":true,"why":"one line"}]} — one entry per lead that was objected to.`;
+    `Return one ruling per lead that was objected to by calling the submit_rulings tool.`;
   const grouped = {};
   objections.forEach((o) => { (grouped[o.leadId] = grouped[o.leadId] || []).push(clip(o.reason, 300)); });
   const body = Object.entries(grouped).map(([id, rs]) => `OBJECTIONS to ${id}:\n${rs.map((r) => '- ' + r).join('\n')}`).join('\n\n');
-  const { text } = await ask({ system, user: `${briefText(brief)}\n\n${packText(leads)}\n\n${body}`, maxTokens: 800 });
-  const parsed = parseJson(text);
+  const { data: parsed } = await ask({ system, tool: TOOLS.ruling, user: `${briefText(brief)}\n\n${packText(leads)}\n\n${body}`, maxTokens: 800 });
   const valid = new Set(Object.keys(grouped));
   return {
     rulings: (parsed.rulings || [])
@@ -412,13 +469,12 @@ async function draftStage({ brief, leads }) {
     `For each: under 90 words, plain text, no markdown, no emoji, no hype. Mention the specific thing that was ` +
     `spotted (from the proof), offer ONE useful idea for free, and end with ONE easy question. No hard sell. ` +
     `Never invent facts, numbers or claims — use only what is given. Do not claim results the brief does not state.\n` +
-    `Reply with ONLY this JSON: {"drafts":[{"id":"","message":""}]}`;
+    `Return one message per lead id by calling the submit_drafts tool.`;
   const base = `${briefText(brief)}\n\n${packText(leads)}`;
   let drafts = [];
   let note = '';
   for (let attempt = 0; attempt < 3; attempt++) {
-    const { text } = await ask({ system, user: base + note, maxTokens: 1500 });
-    const parsed = parseJson(text);
+    const { data: parsed } = await ask({ system, tool: TOOLS.draft, user: base + note, maxTokens: 1500 });
     const byId = new Map((parsed.drafts || []).map((d) => [String(d.id), clip(d.message, 900)]));
     drafts = leads.map((l) => ({ id: l.id, message: byId.get(l.id) || '' }));
     const bad = drafts.filter((d) => !d.message || words(d.message) >= 90);
