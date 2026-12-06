@@ -8,7 +8,7 @@
 // quote). URLs also go through safeHref(), colours through safeColor(). Only static strings
 // written in this repo may be interpolated raw.
 import {ic} from './icons.js';
-import {stageOf,LEADS,REPS,POOL,livePool,state,gapOf} from './state.js';
+import {stageOf,LEADS,REPS,POOL,livePool,state,gapOf,SETTINGS} from './state.js';
 
 export const $=s=>document.querySelector(s);
 // Dollars, or an em dash when there is no value (null / undefined / blank / not a number) — a lead
@@ -78,7 +78,7 @@ export function detectGaps(b){
   const hits=(b.reviews||[]).filter(r=>r&&r.complaint);
   if(b.phone && rc>=MIN_REVIEWS && hits.length){
     const themes=[...new Set(hits.map(h=>h.theme).filter(Boolean))].slice(0,2).join(', ');
-    g.push({type:'unanswered',tag:`${hits.length} review${hits.length===1?'':'s'}: ${themes||'no reply'}`,sev:Math.min(.6+.15*(hits.length-1),1)});
+    g.push({type:'unanswered',tag:`${hits.length} review${hits.length===1?'':'s'}: ${themes||'no reply'}`,sev:Math.min(SETTINGS.gapWeights.weights.unanswered+SETTINGS.gapWeights.unansweredStep*(hits.length-1),1)});
   }
   return g;
 }
