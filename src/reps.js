@@ -1,5 +1,5 @@
 // Reps view: per-rep performance cards + the add/edit rep modal.
-import {$,repById,money,esc,jsArg,safeColor} from './helpers.js';
+import {$,repById,money,isValued,esc,jsArg,safeColor} from './helpers.js';
 import {LEADS,REPS,EVENTS,state} from './state.js';
 import {ic} from './icons.js';
 import {sb,dbError} from './sb.js';
@@ -13,14 +13,15 @@ export function renderReps(){
       const won=rl.filter(l=>l.stage==='won');
       const closed=rl.filter(l=>['won','lost'].includes(l.stage)).length;
       const rate=closed?Math.round(won.length/closed*100):0;
-      const pipe=rl.filter(l=>!['won','lost'].includes(l.stage)).reduce((s,l)=>s+l.value,0);
+      const openLeads=rl.filter(l=>!['won','lost'].includes(l.stage));
+      const pipe=openLeads.filter(isValued).reduce((s,l)=>s+Number(l.value),0), unvalued=openLeads.filter(l=>!isValued(l)).length;
       const load=Math.min(rl.length/8*100,100);
       return `<div class="repcard">
         <div class="rh"><div class="rav" style="background:${safeColor(r.color)}">${esc(r.init)}</div><div class="rn"><b>${esc(r.name)}</b><small>${esc(r.area)}</small></div>
           <button class="btn ghost" style="padding:6px 10px;margin-left:auto" title="Edit rep" onclick="openRepModal(${jsArg(r.id)})">${ic('badge','',14)}</button></div>
         <div class="repstats">
           <div class="rst"><div class="v">${rl.length}</div><div class="l">active leads</div></div>
-          <div class="rst"><div class="v">${money(pipe)}</div><div class="l">pipeline</div></div>
+          <div class="rst"><div class="v">${money(pipe)}</div><div class="l">pipeline${unvalued?` · ${unvalued} unvalued`:''}</div></div>
           <div class="rst"><div class="v">${won.length}</div><div class="l">won</div></div>
           <div class="rst"><div class="v">${rate}%</div><div class="l">close rate</div></div>
         </div>

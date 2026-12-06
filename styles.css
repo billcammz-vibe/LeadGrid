@@ -106,7 +106,7 @@
   .dbtoast.show{opacity:1;transform:translate(-50%,0)}
 
   /* KPI cards */
-  .kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:20px}
+  .kpis{display:grid;grid-template-columns:repeat(5,1fr);gap:14px;margin-bottom:20px}
   .kpi{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px 18px;position:relative;overflow:hidden}
   .kpi::after{content:'';position:absolute;inset:0 0 auto auto;width:90px;height:90px;background:radial-gradient(circle at top right,var(--glow),transparent 70%);pointer-events:none}
   .kpi .lab{color:var(--muted);font-size:12px;font-weight:500;letter-spacing:.02em}
@@ -384,6 +384,12 @@
 
   /* ---- Reps ---- */
   .repgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+  .pkgrow{display:flex;gap:8px;align-items:center;margin-bottom:8px}
+  .pkgrow .emsubj{margin:0}
+  .pkgrow .pkgname{flex:1;min-width:0}
+  .pkgrow .pkgprice{width:110px;flex:none}
+  .probrow{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px;font-size:13px}
+  .probrow input{width:84px;margin:0;display:inline-block}
   .repcard{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px}
   .repcard .rh{display:flex;gap:12px;align-items:center;margin-bottom:16px}
   .repcard .rav{width:46px;height:46px;border-radius:11px;display:grid;place-items:center;font-weight:700;font-size:17px;color:#fff}

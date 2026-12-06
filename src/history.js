@@ -10,6 +10,7 @@ export const HISTORY_KINDS={
   note:{label:'Note',color:'#4D9FFF'},
   next_action:{label:'Next step',color:'#A855F7'},
   email_drafted:{label:'Outreach',color:'#22C55E'},
+  value:{label:'Value',color:'#22C55E'},
 };
 
 export function dbHistoryToClient(r){

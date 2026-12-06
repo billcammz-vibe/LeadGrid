@@ -11,7 +11,10 @@ import {ic} from './icons.js';
 import {stageOf,LEADS,REPS,POOL,livePool,state,gapOf} from './state.js';
 
 export const $=s=>document.querySelector(s);
-export const money=n=>'$'+(Number(n)||0).toLocaleString();
+// Dollars, or an em dash when there is no value (null / undefined / blank / not a number) — a lead
+// with no value is "unvalued", never $0. Sums should add only valued leads and show them via this too.
+export const money=n=>{if(n==null||n===''||typeof n==='boolean')return '—';const v=Number(n);return Number.isFinite(v)?'$'+v.toLocaleString():'—';};
+export const isValued=l=>l&&l.value!=null&&l.value!==''&&Number.isFinite(Number(l.value));
 export const cap=s=>s?s[0].toUpperCase()+s.slice(1):s;
 export const esc=s=>(''+(s??'')).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/'/g,'&#39;');
 export const escAttr=s=>esc(s).replace(/"/g,'&quot;');
@@ -183,7 +186,7 @@ export function placeToBusiness(p,queryCat){
     website:!!p.websiteUri, web:p.websiteUri||null,
     rating:p.rating||0, reviewCount:p.userRatingCount||0,
     status:p.businessStatus||'',                  // OPERATIONAL / CLOSED_TEMPORARILY / CLOSED_PERMANENTLY
-    value:1400+((p.userRatingCount||0)>150?400:200),
+    value:null,                                   // never guessed — set it in the lead drawer
     email:null,                                   // Places doesn't return email — enrich later
     socials:{instagram:null,facebook:null,google:p.googleMapsUri?'Google Business Profile':null},
     reviews:placeReviews(p),                      // every review Google returned; .complaint marks no-reply / can't-book ones

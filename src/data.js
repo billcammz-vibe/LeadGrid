@@ -3,8 +3,8 @@
 // then persist in the background; a failed write surfaces via dbError() instead of vanishing. No
 // rollback-on-failure or realtime multi-tab sync — this is a single-owner tool.
 import {sb,dbError,apiFetch} from './sb.js';
-import {LEADS,REPS,EVENTS,HISTORY,addedProspects,state,stageOf} from './state.js';
-import {leadById,prospectById,detectGaps,gapSummary,demandSignal,scoreFor} from './helpers.js';
+import {LEADS,REPS,EVENTS,HISTORY,addedProspects,state,stageOf,SETTINGS} from './state.js';
+import {leadById,prospectById,detectGaps,gapSummary,demandSignal,scoreFor,money} from './helpers.js';
 import {addHistory,dbHistoryToClient,dropHistoryFor} from './history.js';
 import {updateBadges,render} from './router.js';
 import {closeDrawer,openLead} from './drawer.js';
@@ -15,7 +15,7 @@ export function dbLeadToClient(row){
   const l={id:row.id,sourceId:row.source_id,name:row.name,cat:row.cat,city:row.city,
     province:row.province,postal:row.postal,street:row.street,address:row.address,
     lat:row.lat,lng:row.lng,phone:row.phone,website:row.website,web:row.web,
-    rating:row.rating,reviewCount:row.review_count,value:row.value,email:row.email,
+    rating:row.rating,reviewCount:row.review_count,value:row.value!=null?Number(row.value):null,email:row.email,
     status:row.business_status||'',siteAudit:row.site_audit||null,
     socials:row.socials||{},reviews:row.reviews||[],reviewSummary:row.review_summary||null,hot:row.hot,score:row.score,
     gaps:row.gaps||null,gapSummary:row.gap_summary||'',
@@ -39,7 +39,7 @@ export function clientLeadToDb(l){
   return{id:l.id,source_id:l.sourceId||null,name:l.name,cat:l.cat,city:l.city,
     province:l.province,postal:l.postal,street:l.street,address:l.address,
     lat:l.lat,lng:l.lng,phone:l.phone,website:!!l.website,web:l.web,
-    rating:l.rating,review_count:l.reviewCount,value:l.value,email:l.email,
+    rating:l.rating,review_count:l.reviewCount,value:l.value!=null?l.value:null,email:l.email,
     business_status:l.status||null,site_audit:l.siteAudit||null,
     socials:l.socials||{},reviews:l.reviews||[],review_summary:l.reviewSummary||null,hot:!!l.hot,score:l.score,
     gaps:l.gaps||[],gap_summary:l.gapSummary||null,
@@ -189,6 +189,41 @@ export function saveLeadNotes(id){
   l.notes=val;
   addHistory(id,'note',val?('“'+(val.length>90?val.slice(0,90)+'…':val)+'”'):'Note cleared',{});
   sb.from('leads').update({notes:val||null}).eq('id',id).then(({error})=>{if(error)dbError('Failed to save note — '+error.message);});
+}
+// Deal value: typed amount (blank = unvalued) or a package picked from Settings, which just fills in
+// that package's price. Saved like notes — on change, with a history row whenever it actually changes.
+export function pickLeadPackage(id){
+  const sel=document.querySelector('#lead-pkg'), inp=document.querySelector('#lead-value');
+  if(!sel||!inp)return;
+  const pkg=SETTINGS.packages.find(p=>p.id===sel.value);
+  if(!pkg)return;                       // "Custom amount" — leave the typed number alone
+  inp.value=String(pkg.price);
+  saveLeadValue(id);
+}
+export function saveLeadValue(id){
+  const l=leadById(id); if(!l)return;
+  const inp=document.querySelector('#lead-value'), sel=document.querySelector('#lead-pkg');
+  if(!inp)return;
+  const raw=inp.value.trim().replace(/[$,\s]/g,'');
+  let val=null;
+  if(raw!==''){
+    val=Number(raw);
+    if(!Number.isFinite(val)||val<0){dbError('Deal value must be a number of 0 or more.');inp.value=l.value!=null?l.value:'';return;}
+    val=Math.round(val*100)/100;
+  }
+  const before=l.value!=null?Number(l.value):null;
+  if(val===before)return;
+  const pkg=sel&&SETTINGS.packages.find(p=>p.id===sel.value&&p.price===val);
+  l.value=val;
+  if(sel&&!pkg)sel.value='';           // the amount no longer matches the picked package
+  addHistory(id,'value',
+    val==null?'Deal value cleared':before==null?`Deal value set to ${money(val)}${pkg?' ('+pkg.name+')':''}`:`Deal value changed from ${money(before)} to ${money(val)}${pkg?' ('+pkg.name+')':''}`,
+    {from:before,to:val,package:pkg?pkg.name:null});
+  const hint=document.querySelector('#lead-value-hint');
+  if(hint)hint.style.display=val==null?'':'none';
+  sb.from('leads').update({value:val}).eq('id',id)
+    .then(({error})=>{if(error)dbError('Failed to save deal value — '+error.message);});
+  render(state.view);
 }
 export function saveLeadNextAction(id){
   const l=leadById(id); if(!l)return;

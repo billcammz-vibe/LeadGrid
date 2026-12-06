@@ -1,15 +1,20 @@
 // Dashboard view: KPIs, funnel, and a recent-activity feed off the real lead_history log.
-import {$,visibleLeads,leadById,timeAgo,money,cap,esc} from './helpers.js';
-import {STAGES,currentUserName} from './state.js';
+import {$,visibleLeads,leadById,timeAgo,money,isValued,cap,esc} from './helpers.js';
+import {STAGES,PROB_STAGES,currentUserName} from './state.js';
+import {probOf} from './settings.js';
 import {recentHistory,HISTORY_KINDS} from './history.js';
 import {ic} from './icons.js';
 
 export function renderDash(){
   const ls=visibleLeads();
   const open=ls.filter(l=>!['won','lost'].includes(l.stage));
-  const pipeVal=open.reduce((s,l)=>s+l.value,0);
+  // Only leads with a value you entered count toward money totals; the rest are reported as "unvalued".
+  const openValued=open.filter(isValued), openUnvalued=open.length-openValued.length;
+  const pipeVal=openValued.reduce((s,l)=>s+Number(l.value),0);
+  const weighted=openValued.reduce((s,l)=>PROB_STAGES.includes(l.stage)?s+Number(l.value)*probOf(l.stage):s,0);
   const won=ls.filter(l=>l.stage==='won');
-  const wonVal=won.reduce((s,l)=>s+l.value,0);
+  const wonValued=won.filter(isValued), wonUnvalued=won.length-wonValued.length;
+  const wonVal=wonValued.reduce((s,l)=>s+Number(l.value),0);
   const closed=ls.filter(l=>['won','lost'].includes(l.stage)).length;
   const conv=closed?Math.round(won.length/closed*100):0;
   const noWww=ls.filter(l=>(l.gaps||[]).some(g=>g.type==='unanswered')).length;
@@ -24,11 +29,12 @@ export function renderDash(){
   });
 
   $('#v-dashboard').innerHTML=`
-    <div class="viewhead"><div><div class="t">Good morning, ${esc(cap(currentUserName))}</div><div class="s">${open.length} open leads in your pipeline · ${money(pipeVal)} in play</div></div>
+    <div class="viewhead"><div><div class="t">Good morning, ${esc(cap(currentUserName))}</div><div class="s">${open.length} open leads · ${money(pipeVal)} across ${openValued.length} valued${openUnvalued?` · ${openUnvalued} unvalued`:''}</div></div>
     <button class="btn" onclick="go('finder')">${ic('plus','#fff')} Find new leads</button></div>
     <div class="kpis">
-      <div class="kpi"><div class="lab">Open pipeline</div><div class="val">${money(pipeVal)}</div></div>
-      <div class="kpi"><div class="lab">Won this month</div><div class="val">${money(wonVal)} <small>/ ${won.length} deals</small></div></div>
+      <div class="kpi"><div class="lab">Open pipeline (valued)</div><div class="val">${money(pipeVal)}</div><div class="delta">${openUnvalued?`${openUnvalued} unvalued lead${openUnvalued===1?'':'s'} not counted`:'all open leads valued'}</div></div>
+      <div class="kpi"><div class="lab">Weighted pipeline</div><div class="val">${money(Math.round(weighted))}</div><div class="delta">${PROB_STAGES.map(s=>probOf(s)*100).map(p=>Math.round(p)+'%').join(' / ')} · <a class="tlink" onclick="go('settings')" style="cursor:pointer">set odds</a></div></div>
+      <div class="kpi"><div class="lab">Won (all time)</div><div class="val">${money(wonVal)} <small>/ ${won.length} deal${won.length===1?'':'s'}</small></div>${wonUnvalued?`<div class="delta">${wonUnvalued} won deal${wonUnvalued===1?'':'s'} unvalued</div>`:''}</div>
       <div class="kpi"><div class="lab">Win rate</div><div class="val">${conv}%</div><div class="delta ${conv>=50?'up':'down'}">${conv>=50?'▲ healthy':'▼ needs work'}</div></div>
       <div class="kpi"><div class="lab">Unanswered-complaint leads</div><div class="val">${noWww}</div><div class="delta up">high-intent</div></div>
     </div>

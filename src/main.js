@@ -6,9 +6,10 @@ import {ic} from './icons.js';
 import {state,LEADS,REPS,EVENTS,setCurrentUserName} from './state.js';
 import {sb} from './sb.js';
 import {setCrmView,setCrmFilter} from './state.js';
-import {loadAllData,reEnrich,setStage,deleteLead,saveLeadNotes,saveLeadNextAction,auditLeadSite} from './data.js';
+import {loadAllData,reEnrich,setStage,deleteLead,saveLeadNotes,saveLeadNextAction,auditLeadSite,saveLeadValue,pickLeadPackage} from './data.js';
 import {go,render,updateBadges,renderRepFilter} from './router.js';
 import {renderCRM} from './crm.js';
+import {loadSettings,addPackage,removePackage,saveSettings} from './settings.js';
 import {renderCal} from './calendar.js';
 import {runFinder,addFromFinder,setFinderCat,setFinderGap,setFinderSort,renderAreaSuggest,pickArea,hideAreaSuggest} from './finder.js';
 import {openLead,closeDrawer,openConfirm,closeConfirm,doConfirm,askDeleteLead} from './drawer.js';
@@ -43,7 +44,8 @@ Object.assign(window,{
   $,state,go,render,updateBadges,
   setCrmView,setCrmFilter,renderCRM,
   openLead,closeDrawer,openConfirm,closeConfirm,doConfirm,askDeleteLead,setStage,deleteLead,
-  saveLeadNotes,saveLeadNextAction,auditLeadSite,reEnrich,
+  saveLeadNotes,saveLeadNextAction,auditLeadSite,reEnrich,saveLeadValue,pickLeadPackage,
+  addPackage,removePackage,saveSettings,
   refreshReviewSummary,regenEmail,sendGmail,sendDefault,copyEmail,
   runFinder,addFromFinder,setFinderCat,setFinderGap,setFinderSort,renderAreaSuggest,pickArea,hideAreaSuggest,
   renderCal,openMeetingModal,onMeetLeadChange,closeMeetingModal,saveMeetingModal,askDeleteMeeting,
@@ -113,6 +115,7 @@ sb.auth.onAuthStateChange(async(event,session)=>{
     _appReady=true;
     hideLogin();
     await loadAllData();
+    await loadSettings(); // packages + stage probabilities (defaults if the table isn't there yet)
     loadHunterBrief(); // saved Client Hunter brief (also supplies the outreach email sender)
     renderRepFilter();
     go('dashboard');
