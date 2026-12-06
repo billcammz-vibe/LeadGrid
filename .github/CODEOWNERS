@@ -1,0 +1,9 @@
+# Every change needs a review from the owner. Later, more specific rules override this one.
+*                       @billcammz-vibe
+
+# Security-sensitive: auth, SSRF guard, rate limiting, and the database schema/policies.
+/server/safeFetch.js    @billcammz-vibe
+/server/requireAuth.js  @billcammz-vibe
+/server/cache.js        @billcammz-vibe
+/supabase/              @billcammz-vibe
+/.github/               @billcammz-vibe
