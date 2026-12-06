@@ -1,11 +1,12 @@
 // Supabase data layer + lead lifecycle. Client arrays are the source of truth for rendering; this
 // module keeps them synced with Supabase. Mutations update the array and re-render immediately,
-// then persist in the background; a failed write surfaces via dbError() instead of vanishing. No
-// rollback-on-failure or realtime multi-tab sync — this is a single-owner tool.
+// then persist in the background. If the write fails, the change is rolled back (the array goes back
+// to what it was, the view re-renders) and dbError() says why — the screen never keeps showing
+// something the database refused. No realtime multi-tab sync: this is a single-owner tool.
 import {sb,dbError,apiFetch} from './sb.js';
 import {LEADS,REPS,EVENTS,HISTORY,addedProspects,state,stageOf,SETTINGS} from './state.js';
 import {leadById,prospectById,detectGaps,gapSummary,demandSignal,scoreFor,money} from './helpers.js';
-import {addHistory,dbHistoryToClient,dropHistoryFor} from './history.js';
+import {addHistory,dbHistoryToClient,dropHistoryFor,removeHistoryRow} from './history.js';
 import {updateBadges,render} from './router.js';
 import {closeDrawer,openLead} from './drawer.js';
 import {renderCRM} from './crm.js';
@@ -85,6 +86,12 @@ export async function loadAllData(retrying){
   }
 }
 
+// Shared by every optimistic write: report the failure, undo the local change, repaint.
+function rollback(msg,error,undo){
+  dbError(msg+' — '+error.message+' (the change was undone)');
+  try{undo();}finally{updateBadges();render(state.view);}
+}
+const setInput=(sel,v)=>{const el=document.querySelector(sel);if(el)el.value=v;};
 /* ---- lead creation / dedup ---- */
 // least-loaded rep gets each new lead — shared by every place a prospect becomes a CRM lead
 export function pickRepForNewLead(){
@@ -102,7 +109,11 @@ export function saveNewLead(nl,sourceId,origin){
   sb.from('leads').insert(clientLeadToDb(nl)).then(({error})=>{
     if(!error){addHistory(nl.id,'created',origin||('Added from Lead Finder'+(nl.gapSummary?' — '+nl.gapSummary:'')),{});return;}
     if(error.code==='23505'){addedProspects.add(sourceId);return;}
-    dbError('Failed to save lead — '+error.message);
+    rollback('Failed to save lead',error,()=>{
+      const i=LEADS.findIndex(l=>l.id===nl.id); if(i>=0)LEADS.splice(i,1);
+      if(sourceId)addedProspects.delete(sourceId);
+      dropHistoryFor(nl.id);
+    });
   });
 }
 /* ---- enrichment persistence ---- */
@@ -163,21 +174,31 @@ export async function auditLeadSite(id){
 /* ---- lead mutation ---- */
 export function deleteLead(id){
   const i=LEADS.findIndex(l=>l.id===id); if(i<0)return;
+  const lead=LEADS[i];
   // if this lead came from a Lead Finder search, free its source id so it can resurface
-  if(LEADS[i].sourceId)addedProspects.delete(LEADS[i].sourceId);
+  if(lead.sourceId)addedProspects.delete(lead.sourceId);
   LEADS.splice(i,1);
-  for(let j=EVENTS.length-1;j>=0;j--){if(EVENTS[j].leadId===id)EVENTS.splice(j,1);} // DB cascades the row; array doesn't auto-sync
-  dropHistoryFor(id);                                                               // DB cascades; array doesn't
+  const goneEvents=[],goneHistory=[];
+  for(let j=EVENTS.length-1;j>=0;j--){if(EVENTS[j].leadId===id)goneEvents.push(...EVENTS.splice(j,1));} // DB cascades the row; array doesn't auto-sync
+  for(let j=HISTORY.length-1;j>=0;j--){if(HISTORY[j].leadId===id)goneHistory.push(...HISTORY.splice(j,1));} // DB cascades; array doesn't
   closeDrawer(); updateBadges();
   render(state.view);
-  sb.from('leads').delete().eq('id',id).then(({error})=>{if(error)dbError('Failed to delete lead — '+error.message);});
+  sb.from('leads').delete().eq('id',id).then(({error})=>{
+    if(error)rollback('Failed to delete lead',error,()=>{
+      LEADS.splice(Math.min(i,LEADS.length),0,lead);
+      EVENTS.push(...goneEvents); HISTORY.push(...goneHistory);
+      if(lead.sourceId)addedProspects.add(lead.sourceId);
+    });
+  });
 }
 export function setStage(id,stage){
   const l=leadById(id); if(!l||l.stage===stage)return;
   const from=l.stage; l.stage=stage;
-  addHistory(id,'stage_change','Moved to '+stageOf(stage).name,{from,to:stage});
+  const row=addHistory(id,'stage_change','Moved to '+stageOf(stage).name,{from,to:stage});
   openLead(id); render(state.view);
-  sb.from('leads').update({stage}).eq('id',id).then(({error})=>{if(error)dbError('Failed to save stage change — '+error.message);});
+  sb.from('leads').update({stage}).eq('id',id).then(({error})=>{
+    if(error)rollback('Failed to save stage change',error,()=>{l.stage=from;removeHistoryRow(row);if(leadById(id))openLead(id);});
+  });
 }
 // Notes = a single freeform field, saved on blur. next-action = short text + optional date.
 // Each save that actually changes something drops a history row so the timeline shows it.
@@ -186,9 +207,12 @@ export function saveLeadNotes(id){
   const el=document.querySelector('#lead-notes'); if(!el)return;
   const val=el.value.trim();
   if(val===(l.notes||''))return;
+  const prev=l.notes;
   l.notes=val;
-  addHistory(id,'note',val?('“'+(val.length>90?val.slice(0,90)+'…':val)+'”'):'Note cleared',{});
-  sb.from('leads').update({notes:val||null}).eq('id',id).then(({error})=>{if(error)dbError('Failed to save note — '+error.message);});
+  const row=addHistory(id,'note',val?('“'+(val.length>90?val.slice(0,90)+'…':val)+'”'):'Note cleared',{});
+  sb.from('leads').update({notes:val||null}).eq('id',id).then(({error})=>{
+    if(error)rollback('Failed to save note',error,()=>{l.notes=prev;removeHistoryRow(row);setInput('#lead-notes',prev||'');});
+  });
 }
 // Deal value: typed amount (blank = unvalued) or a package picked from Settings, which just fills in
 // that package's price. Saved like notes — on change, with a history row whenever it actually changes.
@@ -214,15 +238,22 @@ export function saveLeadValue(id){
   const before=l.value!=null?Number(l.value):null;
   if(val===before)return;
   const pkg=sel&&SETTINGS.packages.find(p=>p.id===sel.value&&p.price===val);
+  const prevPkg=sel?sel.value:'';
   l.value=val;
   if(sel&&!pkg)sel.value='';           // the amount no longer matches the picked package
-  addHistory(id,'value',
+  const row=addHistory(id,'value',
     val==null?'Deal value cleared':before==null?`Deal value set to ${money(val)}${pkg?' ('+pkg.name+')':''}`:`Deal value changed from ${money(before)} to ${money(val)}${pkg?' ('+pkg.name+')':''}`,
     {from:before,to:val,package:pkg?pkg.name:null});
   const hint=document.querySelector('#lead-value-hint');
   if(hint)hint.style.display=val==null?'':'none';
   sb.from('leads').update({value:val}).eq('id',id)
-    .then(({error})=>{if(error)dbError('Failed to save deal value — '+error.message);});
+    .then(({error})=>{
+      if(error)rollback('Failed to save deal value',error,()=>{
+        l.value=before;removeHistoryRow(row);
+        setInput('#lead-value',before!=null?String(before):'');setInput('#lead-pkg',prevPkg);
+        const h=document.querySelector('#lead-value-hint');if(h)h.style.display=before==null?'':'none';
+      });
+    });
   render(state.view);
 }
 export function saveLeadNextAction(id){
@@ -231,9 +262,15 @@ export function saveLeadNextAction(id){
   if(!t)return;
   const text=t.value.trim(), at=(d&&d.value)||null;
   if(text===(l.nextAction||'')&&at===(l.nextActionAt?String(l.nextActionAt).slice(0,10):null))return;
+  const prevText=l.nextAction, prevAt=l.nextActionAt;
   l.nextAction=text; l.nextActionAt=at;
-  addHistory(id,'next_action',text?('Next: '+text+(at?' ('+at+')':'')):'Next action cleared',{at});
+  const row=addHistory(id,'next_action',text?('Next: '+text+(at?' ('+at+')':'')):'Next action cleared',{at});
   sb.from('leads').update({next_action:text||null,next_action_at:at}).eq('id',id)
-    .then(({error})=>{if(error)dbError('Failed to save next action — '+error.message);});
+    .then(({error})=>{
+      if(error)rollback('Failed to save next action',error,()=>{
+        l.nextAction=prevText;l.nextActionAt=prevAt;removeHistoryRow(row);
+        setInput('#lead-next',prevText||'');setInput('#lead-next-at',prevAt?String(prevAt).slice(0,10):'');
+      });
+    });
   render(state.view);
 }

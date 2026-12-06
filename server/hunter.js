@@ -103,6 +103,31 @@ const httpErr = (message, status) => Object.assign(new Error(message), { status 
 const today = () => new Date().toISOString().slice(0, 10);
 const clip = (v, n) => String(v == null ? '' : v).trim().slice(0, n);
 
+// The browser drives every stage, so none of these inputs can be trusted to be small: each stage
+// takes a bounded number of leads and every free-text field is clipped before it reaches a paid call.
+// Caps match the client (a hunt scores at most 25 survivors, and picks the top 3).
+const MAX_POOL = 25;   // vote, judge
+const MAX_PICKS = 5;   // final, ruling, draft
+const MAX_OBJECTIONS = 10;
+function boundLeads(leads, max) {
+  if (!Array.isArray(leads)) return [];
+  if (leads.length > max) throw httpErr(`Too many leads for this stage (${leads.length}; the limit is ${max})`, 400);
+  return leads.filter((l) => l && typeof l === 'object').map((l) => ({
+    ...l,
+    id: clip(l.id, 80),
+    name: clip(l.name, 120),
+    link: clip(l.link, 300),
+    need: clip(l.need, 240),
+    contact: clip(l.contact, 200),
+    scout: clip(l.scout, 60),
+    scoutId: typeof l.scoutId === 'number' ? l.scoutId : clip(l.scoutId, 40), // compared with ===, so keep its type
+    teardown: clip(l.teardown, 600),
+    judgeNotes: clip(l.judgeNotes, 600),
+    proof: (Array.isArray(l.proof) ? l.proof : []).slice(0, 4).filter((p) => p && typeof p === 'object')
+      .map((p) => ({ url: clip(p.url, 300), shows: clip(p.shows, 240), date: clip(p.date, 40) })),
+  }));
+}
+
 function briefText(brief) {
   const b = brief || {};
   return [
@@ -378,10 +403,11 @@ async function teardownStage({ brief, leads }) {
   return { verdicts, codes: REMOVAL_CODES };
 }
 
-async function judgeStage({ brief, leads, judge }) {
+async function judgeStage({ brief, leads: rawLeads, judge }) {
   requireBrief(brief);
   if (!JUDGES[judge]) throw httpErr('Unknown judge', 400);
-  if (!Array.isArray(leads) || !leads.length) return { judge, scores: [] };
+  const leads = boundLeads(rawLeads, MAX_POOL);
+  if (!leads.length) return { judge, scores: [] };
   const system =
     `You are the ${judge.toUpperCase()} judge. Score every surviving lead from 1 to 10 on one question only — ` +
     `${JUDGES[judge]}\nUse only the evidence given. One line of reasoning per lead.\n` +
@@ -405,9 +431,10 @@ function packText(leads) {
   ).join('\n\n---\n\n');
 }
 
-async function voteStage({ brief, leads, voter }) {
+async function voteStage({ brief, leads: rawLeads, voter }) {
   requireBrief(brief);
-  if (!Array.isArray(leads) || !leads.length) return { voter: voter && voter.id, ranking: [], why: '' };
+  const leads = boundLeads(rawLeads, MAX_POOL);
+  if (!leads.length) return { voter: voter && voter.id, ranking: [], why: '' };
   const pack = shuffle(leads); // each ballot sees the leads in its own random order
   const ids = new Set(leads.map((l) => l.id));
   const system =
@@ -424,8 +451,10 @@ async function voteStage({ brief, leads, voter }) {
   return { voter: voter && voter.id, ranking, why: clip(parsed.why, 300) };
 }
 
-async function finalStage({ brief, leads, voter }) {
+async function finalStage({ brief, leads: rawLeads, voter }) {
   requireBrief(brief);
+  const leads = boundLeads(rawLeads, MAX_PICKS);
+  if (!leads.length) throw httpErr('The final check needs at least one lead', 400);
   const system =
     `You are ${clip(voter && voter.label, 60) || 'a team member'} on a team of 12 Claudes. The team has chosen ` +
     `these leads as the user's top picks. Answer for yourself, alone: "Would you stake your name on these ` +
@@ -443,9 +472,12 @@ async function finalStage({ brief, leads, voter }) {
   };
 }
 
-async function rulingStage({ brief, leads, objections }) {
+async function rulingStage({ brief, leads: rawLeads, objections: rawObjections }) {
   requireBrief(brief);
-  if (!Array.isArray(objections) || !objections.length) return { rulings: [] };
+  if (!Array.isArray(rawObjections) || !rawObjections.length) return { rulings: [] };
+  if (rawObjections.length > MAX_OBJECTIONS) throw httpErr(`Too many objections (${rawObjections.length}; the limit is ${MAX_OBJECTIONS})`, 400);
+  const leads = boundLeads(rawLeads, MAX_PICKS);
+  const objections = rawObjections.filter((o) => o && typeof o === 'object').map((o) => ({ leadId: clip(o.leadId, 80), reason: o.reason }));
   const system =
     `You are the Teardown. Some team members said "no" to a lead in the top picks. For each objection, ` +
     `decide if you AGREE with the reason (it is a real problem that would stop this lead paying) or not. ` +
@@ -465,9 +497,10 @@ async function rulingStage({ brief, leads, objections }) {
 
 const words = (s) => String(s || '').trim().split(/\s+/).filter(Boolean).length;
 
-async function draftStage({ brief, leads }) {
+async function draftStage({ brief, leads: rawLeads }) {
   requireBrief(brief);
-  if (!Array.isArray(leads) || !leads.length) return { drafts: [] };
+  const leads = boundLeads(rawLeads, MAX_PICKS);
+  if (!leads.length) return { drafts: [] };
   // Identity + address + unsubscribe come from the saved brief and are appended in code after the model writes.
   // Refuse before any paid call if they are missing.
   const sender = cleanSender({ name: brief.senderName, company: brief.senderCompany, site: brief.senderSite, city: brief.senderCity, address: brief.senderAddress, unsubscribe: brief.unsubscribe });

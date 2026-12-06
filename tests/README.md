@@ -19,11 +19,12 @@ Time-dependent code (rate limiter, cache TTL) is tested with fake timers so the 
 | `server/cache.js` + the 429 / `Retry-After` handler contract | `cache.test.js` |
 | `src/suppress.js`, `server/suppression.js` (matching, server/browser parity, fail-closed, the real `/api/generate-email` handler) | `suppress.test.js`, `suppression-server.test.js` |
 | The consent log / suppression list tables, run on the real migrations in an in-memory Postgres under real RLS as two users | `consent-migration.test.js` |
+| The real app under jsdom: boots `src/main.js` + `index.html` in demo mode, drives the dashboard, CRM, drawer, consent/suppression UI, and checks that every failed optimistic write in `src/data.js` is rolled back | `ui.test.js` |
 | `src/demo/` (in-memory Supabase fake, canned `/api/*`, scripted hunt, fixtures are fictional, never uses the network) and the demo kill switch in `server/observe.js` | `demo.test.js`, `observe.test.js` |
 
 ## Deliberately not tested (see `vitest.config.js` coverage excludes)
 - Anything that needs the live services: Places, Geocoding, PageSpeed, Tavily, Upstash, and the hosted Supabase project (RLS for the consent/suppression tables *is* tested, against the real migrations in an in-memory Postgres).
 - Prompt wording and live Claude behaviour (assistant, email drafts, review summaries): a mock only proves
   the plumbing, not the quality of the output.
-- DOM view code in `src/*.js` (covered by ad-hoc jsdom checks, not committed).
+- Pixel/layout rendering: jsdom has no layout engine, so styling is checked by `npm run demo:check` (headless Chrome), not here. The assistant panel against a real signed-in session is also untested.
 - Real network paths in `safeFetch` (redirect following, size caps, connect-time DNS pinning).

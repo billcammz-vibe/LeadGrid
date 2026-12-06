@@ -403,3 +403,44 @@ describe('the structured-output loop (ask)', () => {
     await expect(runHuntStage({ stage: 'judge', brief, judge: 'fit', leads: [{ id: 'a', name: 'A', link: 'u', need: 'n', contact: 'c' }] })).rejects.toMatchObject({ status: 500 });
   });
 });
+
+describe('stage input bounds — the browser drives every stage, so none of its inputs are trusted', () => {
+  const mk = (id, extra = {}) => ({ id, name: 'A', link: 'https://a.test', need: 'n', contact: 'c', ...extra });
+  const many = (n) => Array.from({ length: n }, (_, i) => mk('l' + i));
+
+  it('rejects too many leads with a 400 BEFORE any paid call', async () => {
+    await expect(runHuntStage({ stage: 'vote', brief, voter: { id: 'v' }, leads: many(26) })).rejects.toMatchObject({ status: 400 });
+    await expect(runHuntStage({ stage: 'judge', brief, judge: 'fit', leads: many(26) })).rejects.toMatchObject({ status: 400 });
+    await expect(runHuntStage({ stage: 'final', brief, voter: { id: 'v' }, leads: many(6) })).rejects.toMatchObject({ status: 400 });
+    await expect(runHuntStage({ stage: 'ruling', brief, leads: many(6), objections: [{ leadId: 'l0', reason: 'x' }] })).rejects.toMatchObject({ status: 400 });
+    await expect(runHuntStage({ stage: 'draft', brief: { ...brief, senderName: 'N', senderCompany: 'C', senderAddress: '1 A St', unsubscribe: 'a@b.co' }, leads: many(6) })).rejects.toMatchObject({ status: 400 });
+    expect(sent).toHaveLength(0);
+  });
+
+  it('rejects too many objections', async () => {
+    const objections = Array.from({ length: 11 }, () => ({ leadId: 'l0', reason: 'x' }));
+    await expect(runHuntStage({ stage: 'ruling', brief, leads: many(3), objections })).rejects.toMatchObject({ status: 400 });
+    expect(sent).toHaveLength(0);
+  });
+
+  it('accepts the documented maximums', async () => {
+    script = [reply([toolUse('submit_scores', { scores: [] })])];
+    await runHuntStage({ stage: 'judge', brief, judge: 'fit', leads: many(25) });
+    expect(sent).toHaveLength(1);
+  });
+
+  it('clips oversized free-text fields and caps proof entries before they reach the model', async () => {
+    script = [reply([toolUse('submit_scores', { scores: [] })])];
+    const big = 'x'.repeat(50000);
+    const proof = Array.from({ length: 9 }, (_, i) => ({ url: 'https://p.test/' + i + big, shows: big, date: big }));
+    await runHuntStage({ stage: 'judge', brief, judge: 'fit', leads: [mk('a', { name: big, link: big, need: big, contact: big, teardown: big, judgeNotes: big, proof })] });
+    const text = JSON.stringify(sent[0].messages);
+    expect(text.length).toBeLessThan(6000);
+    expect((text.match(/Proof:/g) || []).length).toBe(4);
+  });
+
+  it('final stage with no leads is a 400, not a paid call', async () => {
+    await expect(runHuntStage({ stage: 'final', brief, voter: { id: 'v' }, leads: [] })).rejects.toMatchObject({ status: 400 });
+    expect(sent).toHaveLength(0);
+  });
+});
