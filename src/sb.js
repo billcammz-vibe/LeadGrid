@@ -1,7 +1,9 @@
 // Supabase client + the shared error toast + the authed fetch wrapper for our /api/* proxies.
+// Bundled from the npm package (no CDN script, so a blocked or offline CDN can't break the app).
+import {createClient} from '@supabase/supabase-js';
 const SUPABASE_URL=import.meta.env.VITE_SUPABASE_URL||'';
 const SUPABASE_ANON_KEY=import.meta.env.VITE_SUPABASE_ANON_KEY||'';
-export const sb=window.supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY);  // anon key is safe client-side — every table is RLS-gated to "authenticated only"
+export const sb=createClient(SUPABASE_URL,SUPABASE_ANON_KEY);  // anon key is safe client-side — every table is RLS-gated to "authenticated only"
 
 export function dbError(msg){
   console.error(msg);
