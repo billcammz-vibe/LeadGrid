@@ -19,7 +19,7 @@ module.exports = async (req, res) => {
     try { body = JSON.parse(body); } catch { body = {}; }
   }
   try {
-    rateLimit(user.id, { capacity: 20, refillPerSec: 0.5 }); // Claude calls cost real money
+    await rateLimit(user.id, { route: 'generate-email', capacity: 20, refillPerSec: 0.5 }); // Claude call, real money
     const draft = await generateEmailDraft(body || {});
     res.status(200).json(draft);
   } catch (err) {

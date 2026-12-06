@@ -16,7 +16,7 @@ module.exports = async (req, res) => {
     return;
   }
   try {
-    rateLimit(user.id);
+    await rateLimit(user.id, { route: 'socials' }); // default; Tavily search is cheap
     const result = await fetchSocialsFor({ url: url || '', name: name || '', city: city || '' });
     res.status(200).json(result);
   } catch (err) {

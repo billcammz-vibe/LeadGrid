@@ -22,7 +22,7 @@ module.exports = async (req, res) => {
   }
   try {
     // One hunt fires ~50 Claude calls (8 scouts, teardown, 3 judges, 12 votes, 12+ final checks…)
-    rateLimit(user.id, { capacity: 120, refillPerSec: 1 });
+    await rateLimit(user.id, { route: 'hunt', capacity: 120, refillPerSec: 1 }); // a hunt is ~50 calls across stages, some with web search
     const out = await runHuntStage(body || {});
     res.status(200).json(out);
   } catch (err) {
