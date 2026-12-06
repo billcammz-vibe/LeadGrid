@@ -4,6 +4,7 @@ import { searchPlacesText } from './server/placesSearch.js';
 import { geocodeAddress } from './server/geocode.js';
 import { generateEmailDraft } from './server/generateEmail.js';
 import { summarizeReviews } from './server/summarizeReviews.js';
+import { runAssistant } from './server/assistant.js';
 import { auditSite } from './server/siteAudit.js';
 import { runHuntStage } from './server/hunter.js';
 import { requireAuth } from './server/requireAuth.js';
@@ -120,6 +121,33 @@ function backendApiPlugin() {
         try {
           rateLimit(user.id, { capacity: 20, refillPerSec: 0.5 });
           const out = await summarizeReviews(body);
+          res.end(JSON.stringify(out));
+        } catch (err) {
+          res.statusCode = err.status || 500;
+          res.end(JSON.stringify({ error: err.message }));
+        }
+      });
+
+      server.middlewares.use('/api/assistant', async (req, res) => {
+        if (req.method !== 'POST') {
+          res.statusCode = 405;
+          res.end(JSON.stringify({ error: 'POST only' }));
+          return;
+        }
+        res.setHeader('Content-Type', 'application/json');
+        let user;
+        try {
+          user = await requireAuth(req);
+        } catch (err) {
+          res.statusCode = err.status || 401;
+          res.end(JSON.stringify({ error: err.message }));
+          return;
+        }
+        const body = await readJsonBody(req);
+        try {
+          rateLimit(user.id, { capacity: 15, refillPerSec: 0.25 });
+          const token = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
+          const out = await runAssistant({ messages: body.messages, token });
           res.end(JSON.stringify(out));
         } catch (err) {
           res.statusCode = err.status || 500;
