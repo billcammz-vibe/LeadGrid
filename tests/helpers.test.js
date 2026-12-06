@@ -275,10 +275,9 @@ describe('inferCategory (Google place types → category)', () => {
     expect(inferCategory(['bar'])).toBe('Restaurant');
   });
 
-  // Pinned current behaviour (not necessarily desirable): the beauty_salon rule precedes nail_salon,
-  // so a nail place that Google also tags beauty_salon is reported as Hair & Beauty.
-  it('a place tagged both beauty_salon and nail_salon is "Hair & Beauty"', () => {
-    expect(inferCategory(['beauty_salon', 'nail_salon'])).toBe('Hair & Beauty');
+  it('a place tagged both beauty_salon and nail_salon is a "Nail Salon"; real hair types still win', () => {
+    expect(inferCategory(['beauty_salon', 'nail_salon'])).toBe('Nail Salon');
+    expect(inferCategory(['hair_care', 'nail_salon'])).toBe('Hair & Beauty');
     expect(inferCategory(['nail_salon'])).toBe('Nail Salon');
   });
 });

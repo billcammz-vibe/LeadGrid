@@ -128,6 +128,8 @@ export function inferCategory(types){
   if(/dent/.test(joined))return 'Dental';
   if(/doctor|clinic|hospital|physiotherap|medical/.test(joined))return 'Medical';
   if(/veterinar/.test(joined))return 'Veterinary';
+  // A nail place that Google also tags beauty_salon is a nail salon; real hair types still win.
+  if(/nail_salon/.test(joined)&&!/hair_care|barber|hair_salon/.test(joined))return 'Nail Salon';
   if(/hair_care|barber|beauty_salon|hair_salon/.test(joined))return 'Hair & Beauty';
   if(/\bspa\b|massage/.test(joined))return 'Spa';
   if(/electrician/.test(joined))return 'Electrical';

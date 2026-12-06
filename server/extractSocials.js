@@ -67,23 +67,31 @@ function significantTokens(name) {
     .split(/\s+/)
     .filter((w) => w && !NAME_STOPWORDS.has(w));
 }
-// Requires every distinctive word from OUR business name to appear in the candidate result's
-// title — plain "sounds similar" isn't enough. "9 Nails and Spa" and "9 Natural Nails & Spa" are
-// two different real businesses; a loose/symmetric similarity score treats them as a near-match
-// (they share 3 of 4 words) and would wrongly attach one business's Facebook page to the other.
-// Asymmetric full-containment catches this: "natural" is missing from the wrong business's title.
-function titleMatchesName(title, name) {
+// Two-way check on the title's leading name segment (the part before " - ", " | ", " • " ...).
+//  1. every distinctive word of OUR business name must appear in the title, and
+//  2. the segment must not add other distinctive words of its own.
+// "9 Nails and Spa" and "9 Natural Nails & Spa" are two different real businesses. Rule 1 stops
+// the longer name from taking the shorter business's page ("natural" is missing); rule 2 stops the
+// reverse ("natural" is extra). Only generic filler (clinic, inc, official...) and words from the
+// city are allowed as extras, so "Maple Dental Clinic | Instagram" still matches "Maple Dental".
+const GENERIC_EXTRAS = new Set(['inc', 'ltd', 'llc', 'corp', 'co', 'company', 'clinic', 'official', 'page', 'home', 'welcome', 'the']);
+function nameSegment(title) {
+  return String(title || '').split(/\s[-–—|•·]\s|\s\(@|\s@/)[0];
+}
+function titleMatchesName(title, name, city) {
   const targetTokens = significantTokens(name);
   if (!targetTokens.length) return false;
   const titleNorm = ' ' + (title || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ') + ' ';
-  return targetTokens.every((t) => titleNorm.includes(' ' + t + ' '));
+  if (!targetTokens.every((t) => titleNorm.includes(' ' + t + ' '))) return false;
+  const allowed = new Set([...targetTokens, ...GENERIC_EXTRAS, ...significantTokens(city)]);
+  return significantTokens(nameSegment(title)).every((t) => allowed.has(t));
 }
 
 async function searchSocialPlatform(name, city, platform, host, skip, keepQuery) {
   const query = `"${name}" ${city || ''} ${platform}`.trim();
   const results = await searchTavily(query);
   for (const r of results) {
-    if (!titleMatchesName(r.title, name)) continue; // don't attach another business's page to this one
+    if (!titleMatchesName(r.title, name, city)) continue; // don't attach another business's page to this one
     const found = extractFromUrl(r.url, host, skip, keepQuery);
     if (found) return found;
   }

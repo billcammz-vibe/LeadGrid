@@ -27,11 +27,19 @@ describe('titleMatchesName — never attach another business\'s page', () => {
     expect(titleMatchesName('9 Natural Nails & Spa - Facebook', '9 Natural Nails & Spa')).toBe(true);
   });
 
-  // KNOWN LIMITATION, pinned so it is visible rather than silent: the check is one-directional (every
-  // word of OUR name must be in the title). It does not stop the reverse mix-up — searching for the
-  // SHORTER name "9 Nails and Spa" accepts the longer business's title, because all of ours are in it.
-  it('known limitation: the shorter name matches a longer business title that contains all its words', () => {
-    expect(titleMatchesName('9 Natural Nails & Spa - Facebook', '9 Nails and Spa')).toBe(true);
+  it('and the reverse: searching the SHORTER name must NOT accept the longer business\'s page', () => {
+    expect(titleMatchesName('9 Natural Nails & Spa - Facebook', '9 Nails and Spa')).toBe(false); // "natural" is extra
+    expect(titleMatchesName('9 Nails and Spa | Instagram', '9 Nails and Spa')).toBe(true);
+  });
+
+  it('only looks at the leading name segment, so platform suffixes and taglines do not count', () => {
+    expect(titleMatchesName('Maple Dental (@mapledental) • Instagram photos and videos', 'Maple Dental')).toBe(true);
+    expect(titleMatchesName('Maple Dental Clinic - Home | Facebook', 'Maple Dental')).toBe(true);
+  });
+
+  it('city words in the name segment are allowed when the city is known', () => {
+    expect(titleMatchesName('Maple Dental Toronto - Facebook', 'Maple Dental', 'Toronto')).toBe(true);
+    expect(titleMatchesName('Maple Dental Toronto - Facebook', 'Maple Dental')).toBe(false);
   });
 
   it('matches when every distinctive word of the name is in the title, in any order', () => {

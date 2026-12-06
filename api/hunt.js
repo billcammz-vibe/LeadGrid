@@ -5,7 +5,7 @@ const { rateLimit } = require('../server/cache');
 const { createTracker, tokenOf } = require('../server/usage');
 const { splitSuppressedLeads } = require('../server/suppression');
 
-// Client Hunter: one stage of the pipeline per call (see api/lib/hunter.js). The browser drives
+// Client Hunter: one stage of the pipeline per call (see server/hunter.js). The browser drives
 // the stages in order, so each call stays inside the serverless time limit.
 module.exports = observed('hunt', async (req, res) => {
   if (req.method !== 'POST') {

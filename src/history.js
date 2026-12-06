@@ -29,6 +29,10 @@ export function addHistory(leadId,kind,body,meta){
     .then(({error})=>{if(error)dbError('Failed to save history — '+error.message);});
   return row;
 }
+// Undo for a write that failed: take one optimistic row back out of the in-memory log.
+export function removeHistoryRow(row){
+  const i=HISTORY.indexOf(row); if(i>=0)HISTORY.splice(i,1);
+}
 export function dropHistoryFor(leadId){
   for(let i=HISTORY.length-1;i>=0;i--){if(HISTORY[i].leadId===leadId)HISTORY.splice(i,1);}
 }
