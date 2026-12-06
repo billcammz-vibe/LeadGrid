@@ -41,3 +41,7 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      # The demo backend and its fictional fixtures must never ship in the real app (see docs/SETUP.md > Public demo).
+      - name: Real build contains no demo code
+        run: "! grep -rlE 'Parkdale Family Dental|Demo visitor|demobanner' dist/assets/*.js"

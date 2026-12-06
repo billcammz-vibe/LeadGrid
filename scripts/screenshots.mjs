@@ -3,13 +3,13 @@
 //   npm run screenshots
 //
 // It starts a throw-away Vite dev server pointed at a fake Supabase URL, drives the real app in
-// headless Chrome, and answers every Supabase / api/* request from scripts/screenshots/fixtures.mjs.
+// headless Chrome, and answers every Supabase / api/* request from src/demo/fixtures.mjs.
 // Nothing real is contacted: any request that isn't the local server, the fake Supabase host or a
 // font file is aborted. Needs Google Chrome (or set CHROME_PATH).
 import { spawn } from 'node:child_process';
 import { mkdirSync, existsSync } from 'node:fs';
 import { chromium } from 'playwright-core';
-import * as F from './screenshots/fixtures.mjs';
+import * as F from '../src/demo/fixtures.mjs';
 
 const PORT = 5199;
 const SB = 'https://demo.supabase.test';

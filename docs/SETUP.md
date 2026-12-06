@@ -117,6 +117,32 @@ size and a sustained rate, which as a sliding window means *burst requests per b
 When a limit is hit the API answers `429` with a `Retry-After` header (seconds). Cache lifetimes:
 Places search 6 h, geocode 24 h, site audit 24 h, socials 24 h, review summaries 30 days.
 
+## Public demo
+
+A second, throw-away deployment that shows the app without exposing the real pipeline or spending API
+budget. `VITE_DEMO_MODE=true` at **build time** swaps the two things the app talks to for in-browser
+fakes (`src/demo/`):
+
+- Supabase → an in-memory database seeded from `src/demo/fixtures.mjs` (fictional leads, reps, events,
+  history, one finished hunt). Edits work but live only until the page is reloaded; nothing is written anywhere.
+- every `/api/*` call → canned answers (email draft, review summary, site audit, assistant, Finder results),
+  and a scripted Client Hunter replay that still runs the real browser-side pipeline.
+
+A yellow **Demo data** banner is always visible. The real Supabase client is never created and the fake
+backend never calls `fetch`, a socket or storage (`tests/demo.test.js`, and `npm run demo:check` proves it in a
+real browser with the network locked down). Normal builds alias the demo backend away, so none of it ships
+in the real app.
+
+```bash
+npm run build:demo     # -> dist-demo/ (static; serve it with any static host)
+npm run demo:check     # builds it, loads it in headless Chrome, fails on any network call or broken view
+```
+
+**Deploying it:** create a *separate* Vercel project from the same repo, set the single environment
+variable `VITE_DEMO_MODE=true` (Production), and set no keys at all. As a second line of defence, the
+serverless functions answer `404` to everything when that variable is present (`server/observe.js`), so even
+a stray request cannot reach auth, a database or a paid API.
+
 ## Deploy
 `npx vercel` (the `api/` handlers are Vercel serverless functions; `vite.config.js` mirrors them
 for `npm run dev`). Set the same env vars in the Vercel project.

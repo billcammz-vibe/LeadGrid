@@ -5,7 +5,7 @@ import globals from 'globals';
 export default [
   { ignores: ['coverage/**', 'dist/**'] },
   {
-    files: ['src/**/*.js'],
+    files: ['src/**/*.{js,mjs}'],
     languageOptions: {
       ecmaVersion: 2022,
       sourceType: 'module',

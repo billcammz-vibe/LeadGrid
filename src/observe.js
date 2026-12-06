@@ -7,12 +7,13 @@
 // scrub.js, not by remembering to delete things: request bodies, headers, cookies, query strings
 // (Supabase filters carry lead names), console output, click/input breadcrumbs, DOM, session replay.
 import {scrubEvent,scrubBreadcrumb} from './scrub.js';
+import {DEMO} from './demo/flag.js';
 
 let Sentry=null;
 
 export async function initObservability(){
   const dsn=import.meta.env.VITE_SENTRY_DSN;
-  if(!dsn)return;
+  if(!dsn||DEMO)return; // the public demo never reports anywhere
   try{
     const S=await import('@sentry/browser');
     S.init({
