@@ -62,6 +62,11 @@ export const DEFAULT_AREA_SUGGESTIONS=[
 
 export const AI_SUGG=['Top leads to call today','Which rep is underloaded?','Summarize an area','Unanswered-complaint leads'];
 
+/* ---- consent log + suppression list (see src/compliance.js) ---- */
+export const SUPPRESSIONS=[];   // every row, lifted ones included (history); matchSuppression() looks only at the active ones
+export const CONSENT=[];        // append-only consent log, newest last
+export const complianceStatus={loaded:false,error:''}; // error is set when the migration hasn't been applied
+
 /* ---- user settings (see src/settings.js): their service packages and weighted-pipeline probabilities ---- */
 export const PROB_STAGES=['new','contacted','replied'];           // the open stages
 export const DEFAULT_STAGE_PROB={new:10,contacted:25,replied:50}; // starting values only — editable in Settings

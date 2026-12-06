@@ -6,6 +6,7 @@ import {aiScaffold,renderAI,setCurLead,regenEmail,refreshReviewSummary,sendGmail
 import {deleteLead,auditLeadSite,setStage,saveLeadNotes,saveLeadNextAction,saveLeadValue,pickLeadPackage} from './data.js';
 import {delegate} from './actions.js';
 import {historyFor,HISTORY_KINDS} from './history.js';
+import {consentSectionHtml,saveConsentFromDrawer,suppressFromDrawer} from './compliance.js';
 
 // Website row in Details: link + (once checked) a compact speed/mobile/HTTPS/booking readout,
 // plus a Check now / Re-check / Retry action. PageSpeed audits are slow, so this is on-demand,
@@ -46,6 +47,7 @@ export function openLead(id){
     </div>
     <div class="dbody">
       ${aiScaffold()}
+      <div class="dsec" id="consent-sec">${consentSectionHtml(l)}</div>
       <div class="dsec"><div class="st">Stage &amp; actions</div>
         <div class="stageflow">${flow.map(s=>`<button class="${l.stage===s.id?'on':''}" style="${l.stage===s.id?'background:'+s.color+';border-color:'+s.color:''}" data-action="set-stage" data-id="${lid}" data-stage="${escAttr(s.id)}">${s.name}</button>`).join('')}</div>
         <div class="dacts">
@@ -112,6 +114,9 @@ delegate($('#drawer'),{
   'send-gmail':()=>sendGmail(),
   'send-default':()=>sendDefault(),
   'copy-email':()=>copyEmail(),
+  'save-consent':({id})=>saveConsentFromDrawer(id),
+  'suppress-lead':({id})=>suppressFromDrawer(id).then(()=>{const l=leadById(id);if(l)regenEmail();}),
+  'goto-compliance':()=>{closeDrawer();const a=document.querySelector('#nav a[data-view="compliance"]');if(a)a.click();},
 });
 delegate($('#drawer'),{'check-footer':()=>checkEmailFooter()},'input','on-input');
 delegate($('#drawer'),{'save-notes':({id})=>saveLeadNotes(id),'save-next':({id})=>saveLeadNextAction(id)},'focusout','on-focusout');

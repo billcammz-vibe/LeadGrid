@@ -8,6 +8,8 @@ import {sb,apiFetch,dbError} from './sb.js';
 import {addHistory} from './history.js';
 import {ic} from './icons.js';
 import {hunterSender,COMPLIANCE_NOTE} from './hunter.js';
+import {suppressionForLead,consentOfLead} from './compliance.js';
+import {REASONS} from './suppress.js';
 
 let curLead=null, emailVariant=0;
 export const setCurLead=v=>{curLead=v;};
@@ -127,11 +129,16 @@ function leadPayload(l){
 }
 async function loadEmail(l){
   const box=$('#ai-email'); if(!box)return;
+  const sup=suppressionForLead(l);
+  if(sup){ // never draft to someone on the suppression list (the server refuses too)
+    box.innerHTML=`<div class="supbox">⛔ <b>Not drafted.</b> ${esc(sup.address)} is on your suppression list (${esc((REASONS[sup.reason]||sup.reason).toLowerCase())}). LeadGrid won’t draft or open an email to this lead. Lift the entry on the Compliance page if that is wrong.</div>`;
+    return;
+  }
   box.innerHTML=`<div class="emailbox">${skel(6)}<div class="enrichnote" style="margin-top:8px">${ic('spark','#5C6E8A',12)} Claude is drafting a personalised email…</div></div>`;
   try{
     const res=await apiFetch('/api/generate-email',{
       method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({lead:leadPayload(l),variant:emailVariant,sender:hunterSender(),gapWeights:SETTINGS.gapWeights.weights})
+      body:JSON.stringify({lead:leadPayload(l),to:l.email||'',variant:emailVariant,sender:hunterSender(),gapWeights:SETTINGS.gapWeights.weights})
     });
     const data=await res.json().catch(()=>({}));
     if(!res.ok)throw new Error(data.error||(res.status+' '+res.statusText));
@@ -155,6 +162,7 @@ function renderEmailBox(l,subject,body,angle,model,error){
         <button class="btn ghost" data-action="send-default">${ic('mail')} Default mail</button>
         <button class="btn ghost" id="copybtn" data-action="copy-email">Copy</button>
       </div>
+      ${recipientNotes(l)}
       <div class="compwarn" id="ai-compwarn" style="display:none"></div>
       <div class="compnote">${esc(COMPLIANCE_NOTE)}</div>
       <div class="enrichnote" style="margin-top:2px">${note}</div>
@@ -167,6 +175,25 @@ function emailFields(){const l=leadById(curLead);return {to:l.email||'',su:($('#
 // The generated footer (name, address, unsubscribe line) is editable text. If it has been deleted or changed
 // so the saved address / unsubscribe contact no longer appears, say so right above the send buttons.
 // This warns; it does not block, and it cannot tell whether the message is otherwise compliant.
+// What the app can and can't vouch for about THIS recipient, shown above the send buttons.
+function recipientNotes(l){
+  const notes=[];
+  if(!l.email)notes.push('This lead has no email address. If you type one in Gmail, the suppression list can’t check it.');
+  else{
+    const c=consentOfLead(l);
+    if(!c)notes.push(`No consent basis is recorded for ${esc(l.email)} — record one in “Consent &amp; do-not-contact” above, or be sure you have an exemption.`);
+    else if(c.expired)notes.push(`The recorded consent basis for ${esc(l.email)} lapsed on ${esc(c.expiresOn)}.`);
+  }
+  return notes.map(n=>`<div class="compwarn">${n}</div>`).join('');
+}
+// Re-checked at the moment of sending: the list may have changed since the drawer opened.
+function stillAllowed(){
+  const l=leadById(curLead), sup=l&&suppressionForLead(l);
+  if(!sup)return true;
+  dbError(sup.address+' is on your suppression list — not opening an email.');
+  loadEmail(l);
+  return false;
+}
 function footerCheck(body){
   const s=hunterSender(), missing=[];
   if(!s.address||!body.includes(s.address))missing.push('your mailing address');
@@ -176,7 +203,7 @@ function footerCheck(body){
   w.textContent=missing.length?'This message no longer contains '+missing.join(' or ')+'. Anti-spam rules such as CASL generally require sender identification and an unsubscribe mechanism — put it back before sending.':'';
 }
 export function checkEmailFooter(){footerCheck(($('#ai-body')||{}).value||'');}
-function logOutreach(how){footerCheck(($('#ai-body')||{}).value||'');const su=($('#ai-subj')||{}).value||'';if(curLead)addHistory(curLead,'email_drafted',how+(su?' — “'+su+'”':''),{});}
-export function sendGmail(){const{to,su,body}=emailFields();logOutreach('Opened outreach in Gmail');window.open('https://mail.google.com/mail/?view=cm&fs=1&to='+encodeURIComponent(to)+'&su='+encodeURIComponent(su)+'&body='+encodeURIComponent(body),'_blank');}
-export function sendDefault(){const{to,su,body}=emailFields();logOutreach('Opened outreach in mail app');window.location.href='mailto:'+encodeURIComponent(to)+'?subject='+encodeURIComponent(su)+'&body='+encodeURIComponent(body);}
-export function copyEmail(){const{su,body}=emailFields();const txt=su+'\n\n'+body;(navigator.clipboard?navigator.clipboard.writeText(txt):Promise.reject()).then(()=>{const b=$('#copybtn');if(b){b.textContent='Copied ✓';setTimeout(()=>b.textContent='Copy',1400);}logOutreach('Copied outreach email');}).catch(()=>{const t=$('#ai-body');if(t){t.focus();t.select();document.execCommand&&document.execCommand('copy');}});}
+function logOutreach(how){footerCheck(($('#ai-body')||{}).value||'');const su=($('#ai-subj')||{}).value||'';if(curLead){const c=consentOfLead(leadById(curLead));addHistory(curLead,'email_drafted',how+(su?' — “'+su+'”':''),{consent:c?c.basis:null});}}
+export function sendGmail(){if(!stillAllowed())return;const{to,su,body}=emailFields();logOutreach('Opened outreach in Gmail');window.open('https://mail.google.com/mail/?view=cm&fs=1&to='+encodeURIComponent(to)+'&su='+encodeURIComponent(su)+'&body='+encodeURIComponent(body),'_blank');}
+export function sendDefault(){if(!stillAllowed())return;const{to,su,body}=emailFields();logOutreach('Opened outreach in mail app');window.location.href='mailto:'+encodeURIComponent(to)+'?subject='+encodeURIComponent(su)+'&body='+encodeURIComponent(body);}
+export function copyEmail(){if(!stillAllowed())return;const{su,body}=emailFields();const txt=su+'\n\n'+body;(navigator.clipboard?navigator.clipboard.writeText(txt):Promise.reject()).then(()=>{const b=$('#copybtn');if(b){b.textContent='Copied ✓';setTimeout(()=>b.textContent='Copy',1400);}logOutreach('Copied outreach email');}).catch(()=>{const t=$('#ai-body');if(t){t.focus();t.select();document.execCommand&&document.execCommand('copy');}});}

@@ -157,3 +157,21 @@ export const usage = (() => {
   add('hunt', 1.42, 1, 9); add('hunt', 1.18, 12, 9); add('hunt', 1.51, 21, 9);
   return rows;
 })();
+
+/* ---- consent log + suppression list (demo) ---- */
+// A few leads get an email address so the consent states are visible: recorded, lapsed, missing, suppressed.
+const emails = { 'lead-2': 'reception@harbourfront-physio.example', 'lead-3': 'orders@cornerloaf.example', 'lead-4': 'info@eastside-autocare.example', 'lead-5': 'hello@lakeshore-vet.example', 'lead-6': 'book@queenstbarbers.example' };
+leads.forEach((l) => { if (emails[l.id]) l.email = emails[l.id]; });
+const rec = (id, lead_id, address, basis, source, obtained, expires, daysAgo) => ({ id, owner_id: 'demo-user', lead_id, address, basis, source, note: '', obtained_on: obtained, expires_on: expires, created_at: iso(daysAgo) });
+export const consent = [
+  rec('con-1', 'lead-1', 'front.desk@maplerow-dental.example', 'express', 'They emailed first asking about online booking (thread of 2026-11-02)', '2026-11-02', null, 30),
+  rec('con-2', 'lead-2', 'reception@harbourfront-physio.example', 'implied_published', 'Address published on https://harbourfront-physio.example/contact, no "do not send" notice', '2026-11-20', '2027-05-20', 14),
+  rec('con-3', 'lead-5', 'hello@lakeshore-vet.example', 'implied_relationship', 'Signed the website + booking package 2026-11-22', '2026-11-22', null, 13),
+  rec('con-4', 'lead-6', 'book@queenstbarbers.example', 'implied_published', 'Address published on their booking page', '2026-04-01', '2026-10-01', 120),
+];
+const sup = (id, lead_id, address, reason, source, daysAgo, lifted) => ({ id, owner_id: 'demo-user', lead_id, address, reason, source, note: '', created_at: iso(daysAgo), lifted_at: lifted ? iso(lifted[0]) : null, lifted_note: lifted ? lifted[1] : '' });
+export const suppressions = [
+  sup('sup-1', 'lead-4', 'info@eastside-autocare.example', 'unsubscribed', 'Replied "unsubscribe" to the outreach email, 2026-11-28', 8),
+  sup('sup-2', null, '@northwind-dental.example', 'asked_not_to_contact', 'Front desk said by phone to stop', 21),
+  sup('sup-3', null, 'owner@oldclinic.example', 'bounced', 'Hard bounce', 30, [3, 'Typo fixed; they confirmed the new address']),
+];

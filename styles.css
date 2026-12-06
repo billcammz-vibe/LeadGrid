@@ -569,3 +569,20 @@
   /* anti-spam responsibility note next to send / copy buttons */
   .compnote{color:var(--dim);font-size:11.5px;line-height:1.45;margin-top:8px}
   .compwarn{background:rgba(245,181,10,.12);border:1px solid rgba(245,181,10,.45);color:#F5B50A;border-radius:8px;padding:8px 10px;font-size:12px;line-height:1.45;margin-top:8px}
+
+  /* consent log + suppression list */
+  .supbox{background:rgba(239,68,68,.1);border:1px solid rgba(239,68,68,.45);color:#FCA5A5;border-radius:10px;padding:10px 12px;font-size:12.5px;line-height:1.5}
+  .supchip{display:inline-block;margin-left:8px;background:rgba(239,68,68,.12);border:1px solid rgba(239,68,68,.4);color:#FCA5A5;border-radius:999px;padding:1px 9px;font-size:11.5px}
+  .consentbox{border-radius:10px;padding:9px 12px;font-size:12.5px;line-height:1.5;border:1px solid var(--line)}
+  .consentbox.ok{background:rgba(34,197,94,.08);border-color:rgba(34,197,94,.4)}
+  .consentbox.warn,.consentbox.none{background:rgba(245,181,10,.1);border-color:rgba(245,181,10,.45);color:#F5B50A}
+  .consentform{margin-top:10px}
+  .consentform summary{cursor:pointer;color:var(--blue-2);font-size:12.5px}
+  .cfgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px 10px;margin-top:10px}
+  .cfgrid label{display:flex;flex-direction:column;gap:3px;font-size:11.5px;color:var(--muted)}
+  .cfgrid label.wide{grid-column:1/3}
+  .cfgrid .emsubj{margin:0}
+  .suplist{margin-top:12px;display:flex;flex-direction:column}
+  .suprow{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:9px 0;border-top:1px solid var(--line)}
+  .suprow.lifted{opacity:.7}
+  .pill-mini{font-size:10.5px;background:var(--ink);border:1px solid var(--line);border-radius:999px;padding:1px 7px;color:var(--muted)}

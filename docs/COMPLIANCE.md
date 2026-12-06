@@ -29,24 +29,55 @@ send it yourself. You are the sender and you are responsible for every message.
 4. **Reminds you where you send.** A note beside the send/copy buttons (CRM drawer and Hunter results) says
    you are responsible for complying with anti-spam law and that LeadGrid does not check consent or
    exemptions.
-5. **Keeps a minimal history entry** when you open or copy a draft ("Opened outreach in Gmail — subject").
-6. The demo deployment uses fictional data and the same footer format; it sends nothing.
+5. **Keeps a minimal history entry** when you open or copy a draft ("Opened outreach in Gmail — subject", plus the consent basis in force at that moment).
+6. **A suppression list** (Compliance page). You add addresses, or a whole domain written `@example.com`,
+   with a reason (unsubscribed, bounced, complained, asked not to be contacted, manual) and where the request
+   came from; there is also a "Do not contact" button in the lead drawer. Entries are **lifted, never
+   erased**: lifting needs a note and the entry stays in the history. A database trigger refuses any other
+   edit to an existing entry.
+   - **Enforced when drafting.** The lead drawer will not draft, and its Open in Gmail / Default mail / Copy
+     buttons refuse, for a lead whose email is listed or whose email domain or **website domain** is listed.
+     `/api/generate-email` checks the list itself, on the server, with your own login, **before any paid call**,
+     and the Client Hunter draft stage leaves out any lead whose contact email or website is listed (it says so).
+   - **It fails closed.** If the list can't be read (migration not applied, network error, timeout) the server
+     refuses to draft (503) instead of risking an email to someone who opted out.
+7. **A consent log** (per lead, in the drawer; all of it on the Compliance page). Each record says which basis
+   you rely on (express, implied: address published, implied: existing relationship, exempt, other), **where
+   the address or permission came from (required)**, when it arose and optionally when it lapses. The log is
+   **append-only**: the database has no update or delete policy for it, so an entry can't be changed after the
+   fact; a correction is a new entry. Records keep the address itself, so deleting a lead doesn't delete the
+   evidence. The drawer shows the current basis, flags a **lapsed** one, and warns above the send buttons when
+   there is **no** recorded basis. Opening or copying a draft stores the basis in force in that history entry.
+8. **CSV export** of both lists (spreadsheet-formula safe), so your proof doesn't live only in this app.
+9. The demo deployment uses fictional data and the same footer and lists; it sends nothing.
 
-Covered by `tests/compliance.test.js` (footer content, ordering, injection of newlines, refusal before any
-paid call, demo/real footer parity).
+Covered by `tests/compliance.test.js` (footer), `tests/suppress.test.js` and `tests/suppression-server.test.js`
+(matching, server/browser agreement, fail-closed, the real handler), and `tests/consent-migration.test.js`, which
+runs the real migrations in an in-memory Postgres and checks the constraints, the append-only and lift-only
+rules, and row-level security between two users.
+
+**One-time setup:** the tables come from the migration `20261206050000_consent_suppression.sql`. Until it is
+applied to your database the Compliance page says so and the server refuses to draft emails.
 
 ## What the app does **not** do
 
-- **No consent tracking.** It does not record whether you have express or implied consent for any
-  recipient, how you obtained their address, or when. If a regulator asks you to prove consent, nothing in
-  LeadGrid is that record. The Finder and Client Hunter surface businesses from Google Places and the open
-  web; finding a business or an address is not consent.
-- **No exemption or relevance checks.** It does not decide whether a message qualifies as exempt,
-  whether implied consent applies, or whether your message is relevant to the recipient's role.
-- **No unsubscribe processing and no suppression list.** The footer *tells* people how to opt out; the app
-  does not receive, store, or honour the request. If someone writes to the address you configured, **you**
-  must remove them and must not draft or send to them again. LeadGrid will happily draft another message
-  to the same lead.
+- **The consent log is a record of what you tell it, not proof or a check.** It doesn't verify that the
+  source you wrote exists, that the basis you chose is valid, or that you may rely on it. It does not decide
+  whether implied consent applies, whether a message is exempt, or whether it is relevant to the recipient's
+  role. Finding a business or an address (Finder, Client Hunter) is not consent, and nothing is logged
+  automatically. A lead with no record is still draftable; it only gets a warning.
+- **It does not receive unsubscribe requests.** The footer tells people how to opt out, but the request goes to
+  *your* mailbox or page. You must read it and add the person to the suppression list; nothing does that for
+  you, and nothing monitors the mailbox.
+- **Suppression is enforced only where LeadGrid drafts or opens a message.** LeadGrid doesn't send mail, so
+  it cannot stop you pasting a draft elsewhere, typing an address into Gmail, or using another tool. A lead
+  with **no email address** can't be checked, and neither can an address you type in the mail window. Contact
+  *forms* are checked only by the website's domain.
+- **Matching is exact.** `a@x.com` does not also match `a+tag@x.com`, dotted Gmail variants, other mailboxes
+  at the same person's other domains, or sub-domains (`@x.com` does not cover `mail.x.com`). Add what you
+  need. A lifted entry stops blocking immediately.
+- **The lists are per login.** They belong to the account you sign in with; another account (or another
+  tool) has its own lists.
 - **It cannot tell that your unsubscribe address or link works**, is monitored, or stays valid. It only
   checks the format.
 - **It does not validate your mailing address** (only that something is there).
@@ -58,7 +89,7 @@ paid call, demo/real footer parity).
   outside the app.
 - **No phone number is added.** The footer carries name, business, mailing address, website (optional) and
   the unsubscribe contact; see item 2 under "Confirm" on whether that is enough contact information.
-- **No records of what was sent.** The app does not know whether you actually sent a draft.
+- **No record of what was sent.** The app does not know whether you actually sent a draft; the history only notes that you opened or copied one.
 
 ## Confirm with a real source before sending at volume
 
@@ -81,8 +112,11 @@ paid call, demo/real footer parity).
    online (leads, Hunter contacts, review-author names kept in lead notes) may engage privacy law such as
    PIPEDA. **CONFIRM** your obligations on collection, retention and deletion.
 6. **Recipients outside Canada.** **CONFIRM** the rules where they are before emailing them.
-7. **Your own audit trail.** Decide where you will keep proof of consent and of each unsubscribe; LeadGrid
-   does not.
+7. **Your audit trail.** The consent log and suppression list help, but **CONFIRM** what a regulator would
+   expect you to be able to show (what evidence of consent, for how long you must keep it) and where you will
+   keep a copy outside LeadGrid (use the CSV export).
+8. **Honouring unsubscribes in time.** Set up a routine to read the unsubscribe mailbox and add people to the
+   list. **CONFIRM** the deadline.
 
 ## Where to check
 

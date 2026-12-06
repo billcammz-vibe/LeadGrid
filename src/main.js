@@ -13,6 +13,7 @@ import {loadSettings} from './settings.js';
 import {openLead} from './drawer.js';
 import {openAI,closeAI,aiSend} from './assistant.js';
 import {loadHunterBrief} from './hunter.js';
+import {loadCompliance} from './compliance.js';
 import {DEMO} from './demo/flag.js';
 import {mountDemoBanner} from './demo/banner.js';
 
@@ -118,6 +119,7 @@ sb.auth.onAuthStateChange(async(event,session)=>{
     _appReady=true;
     hideLogin();
     await loadAllData();
+    await loadCompliance(); // suppression list + consent log (shows a notice on the Compliance page if the migration is missing)
     await loadSettings(); // packages + stage probabilities (defaults if the table isn't there yet)
     loadHunterBrief(); // saved Client Hunter brief (also supplies the outreach email sender)
     renderRepFilter();

@@ -17,10 +17,12 @@ Time-dependent code (rate limiter, cache TTL) is tested with fake timers so the 
 | `server/safeFetch.js` (`isPrivateIp`, `assertPublicUrl`, DNS guard) | `safeFetch.test.js` |
 | `server/hunter.js` (`normUrl`, scout / teardown / vote / structured-output loop) | `hunter.test.js` |
 | `server/cache.js` + the 429 / `Retry-After` handler contract | `cache.test.js` |
+| `src/suppress.js`, `server/suppression.js` (matching, server/browser parity, fail-closed, the real `/api/generate-email` handler) | `suppress.test.js`, `suppression-server.test.js` |
+| The consent log / suppression list tables, run on the real migrations in an in-memory Postgres under real RLS as two users | `consent-migration.test.js` |
 | `src/demo/` (in-memory Supabase fake, canned `/api/*`, scripted hunt, fixtures are fictional, never uses the network) and the demo kill switch in `server/observe.js` | `demo.test.js`, `observe.test.js` |
 
 ## Deliberately not tested (see `vitest.config.js` coverage excludes)
-- Anything that needs the live services: Places, Geocoding, PageSpeed, Tavily, Upstash, Supabase RLS.
+- Anything that needs the live services: Places, Geocoding, PageSpeed, Tavily, Upstash, and the hosted Supabase project (RLS for the consent/suppression tables *is* tested, against the real migrations in an in-memory Postgres).
 - Prompt wording and live Claude behaviour (assistant, email drafts, review summaries): a mock only proves
   the plumbing, not the quality of the output.
 - DOM view code in `src/*.js` (covered by ad-hoc jsdom checks, not committed).
