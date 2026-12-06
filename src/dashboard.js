@@ -4,6 +4,7 @@ import {STAGES,PROB_STAGES,currentUserName} from './state.js';
 import {probOf} from './settings.js';
 import {recentHistory,HISTORY_KINDS} from './history.js';
 import {ic} from './icons.js';
+import {spendPanelHtml,paintSpend} from './usage.js';
 
 export function renderDash(){
   const ls=visibleLeads();
@@ -45,5 +46,7 @@ export function renderDash(){
       <div class="card"><h3>Recent activity</h3>
         <div class="feed">${feed.length?feed.map(f=>`<div class="fitem"><span class="dot" style="background:${f.c}"></span><div class="tx">${f.t}<div><time>${f.ago}</time></div></div></div>`).join(''):'<div style="color:var(--dim);font-size:13px">No activity yet.</div>'}</div>
       </div>
-    </div>`;
+    </div>
+    ${spendPanelHtml()}`;
+  paintSpend();
 }

@@ -9,6 +9,7 @@
 const Anthropic = require('@anthropic-ai/sdk');
 const AnthropicClient = Anthropic.default || Anthropic;
 const { createClient } = require('@supabase/supabase-js');
+const { trackUsage } = require('./usage');
 
 const MODEL = process.env.ASSISTANT_MODEL || 'claude-sonnet-5';
 const MAX_ITERATIONS = 8;            // hard cap on model<->tool round trips per question
@@ -292,6 +293,7 @@ async function runLoop({ create, db, messages, maxIterations = MAX_ITERATIONS })
     } catch (err) {
       throw httpErr(err && err.message ? err.message : 'Claude request failed', (err && err.status) || 502);
     }
+    trackUsage(MODEL, msg);
     if (msg.stop_reason === 'refusal') throw httpErr('Claude declined to answer that', 422);
 
     if (msg.stop_reason === 'tool_use') {

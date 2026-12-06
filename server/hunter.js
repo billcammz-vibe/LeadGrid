@@ -7,6 +7,7 @@
 // stays server-side. Every stage returns plain JSON.
 const { safeFetch } = require('./safeFetch');
 const { validate } = require('./schema');
+const { trackUsage } = require('./usage');
 const Anthropic = require('@anthropic-ai/sdk');
 const AnthropicClient = Anthropic.default || Anthropic;
 
@@ -163,7 +164,7 @@ async function ask({ system, user, tool, search = false, maxTokens = 2500, effor
 
   async function call(choice) {
     try {
-      return await client().messages.create({
+      const res = await client().messages.create({
         model,
         max_tokens: maxTokens,
         output_config: { effort },
@@ -172,6 +173,8 @@ async function ask({ system, user, tool, search = false, maxTokens = 2500, effor
         tools: search ? [WEB_SEARCH_TOOL, tool] : [tool],
         tool_choice: choice,
       });
+      trackUsage(model, res); // every call counts: pause_turn continuations, forced submits and retries too
+      return res;
     } catch (err) {
       throw httpErr(err && err.message ? err.message : 'Claude request failed', (err && err.status) || 502);
     }

@@ -9,6 +9,7 @@ import {LEADS,addedProspects} from './state.js';
 import {sb,apiFetch,dbError} from './sb.js';
 import {pickRepForNewLead,alreadyInCRM,saveNewLead} from './data.js';
 import {updateBadges} from './router.js';
+import {usd} from './usage.js';
 
 /* ---- brief (saved in Supabase, editable per hunt) ---- */
 const DEFAULT_BRIEF={
@@ -74,12 +75,18 @@ const host=u=>{try{return new URL(u).host.replace(/^www\./,'');}catch{return u||
 const leadKey=l=>host(l.link)+'|'+(()=>{try{return new URL(l.link).pathname.replace(/\/+$/,'');}catch{return '';}})();
 const nameKey=l=>(l.name||'').toLowerCase().replace(/[^a-z0-9]+/g,'');
 
+// Adds a stage's reported Claude usage (server-estimated) to the hunt's running total.
+function addUsage(r,u){
+  if(!u||typeof u!=='object')return;
+  r.cost+=Number(u.cost)||0; r.unpriced+=Number(u.unpriced)||0; r.calls+=Number(u.calls)||0; r.searches+=Number(u.webSearches)||0;
+}
 async function callStage(r,stage,payload,tries=2){
   for(let i=0;;i++){
     if(r.cancelled)throw CANCEL;
     try{
-      const res=await apiFetch('/api/hunt',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({stage,...payload})});
+      const res=await apiFetch('/api/hunt',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({stage,runId:r.runId,...payload})});
       const data=await res.json().catch(()=>({}));
+      addUsage(r,data.usage); // failed attempts cost money too
       if(res.ok)return data;
       const err=new Error(data.error||(res.status+' '+res.statusText)); err.status=res.status;
       if(i<tries-1&&(res.status===429||res.status>=500)){
@@ -104,6 +111,8 @@ const slim=l=>({id:l.id,scoutId:l.scoutId,scout:l.scout,name:l.name,link:l.link,
 /* ---- the hunt ---- */
 function newRun(){
   return{running:true,cancelled:false,step:'',error:'',notes:[],round:0,
+    runId:(crypto.randomUUID?crypto.randomUUID():String(Date.now())+Math.random().toString(16).slice(2)),
+    cost:0,unpriced:0,calls:0,searches:0,
     scouts:SCOUTS.map(s=>({...s,status:'wait',n:0,dropped:0,error:''})),
     leads:[],survivors:[],removed:[],
     judges:Object.fromEntries(JUDGES.map(j=>[j.id,'wait'])),
@@ -309,18 +318,19 @@ export async function redraft(){
   const r=H.run; if(!r||r.running||!r.top.length)return;
   r.running=true; r.draftError=''; r.step='Drafting the first messages…'; paint();
   await runDrafts(r,H.brief); r.running=false; r.step=''; paint();
+  if(r.id)sb.from('hunts').update({cost:r.cost,cost_unpriced:r.unpriced}).eq('id',r.id).then(()=>{},()=>{}); // the redraft cost money too
 }
 
 /* ---- persistence: hunt history ---- */
 async function persistHunt(r,brief){
   const summary=r.outcome==='none'?'No leads survived the Teardown':r.top.map(t=>t.name).join(' · ');
   const result={...r,running:false,cancelled:false};
-  const {data,error}=await sb.from('hunts').insert({brief,status:r.outcome==='none'?'none_found':'done',summary,result}).select('id').single();
+  const {data,error}=await sb.from('hunts').insert({brief,status:r.outcome==='none'?'none_found':'done',summary,result,cost:r.cost,cost_unpriced:r.unpriced}).select('id').single();
   if(error){dbError('Could not save this hunt — '+error.message+' (has the client_hunter migration been applied?)');return;}
   r.id=data&&data.id; await loadHunts(); paintHistory();
 }
 async function loadHunts(){
-  const {data,error}=await sb.from('hunts').select('id,created_at,summary,status').order('created_at',{ascending:false}).limit(10);
+  const {data,error}=await sb.from('hunts').select('id,created_at,summary,status,cost,cost_unpriced').order('created_at',{ascending:false}).limit(10);
   if(!error)H.history=data||[];
   H.historyLoaded=true;
 }
@@ -404,7 +414,7 @@ function paint(){
 function paintHistory(){
   const el=$('#hunterhistory'); if(!el)return;
   if(!H.history.length){el.innerHTML='';return;}
-  el.innerHTML=`<div class="card" style="margin-top:16px"><h3>Past hunts</h3>${H.history.map(h=>`<div class="hrow" onclick="openHunt(${jsArg(h.id)})"><span class="mono" style="color:var(--dim);font-size:12px;white-space:nowrap">${new Date(h.created_at).toLocaleString([], {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})}</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(h.summary||'')}</span><span style="color:var(--blue-2);font-size:12px">Open</span></div>`).join('')}</div>`;
+  el.innerHTML=`<div class="card" style="margin-top:16px"><h3>Past hunts</h3>${H.history.map(h=>`<div class="hrow" onclick="openHunt(${jsArg(h.id)})"><span class="mono" style="color:var(--dim);font-size:12px;white-space:nowrap">${new Date(h.created_at).toLocaleString([], {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})}</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(h.summary||'')}</span>${h.cost==null?'':`<span class="mono" style="color:var(--dim);font-size:12px;white-space:nowrap" title="Estimated Claude cost of this hunt">${usd(h.cost)}${h.cost_unpriced?'+':''}</span>`}<span style="color:var(--blue-2);font-size:12px">Open</span></div>`).join('')}</div>`;
 }
 
 const dot=s=>s==='done'?'✓':s==='run'?'…':s==='fail'?'✕':'·';
@@ -427,7 +437,8 @@ function renderRun(r){
   let body='';
   if(r.outcome==='none')body=`<div class="empty" style="padding:24px">${ic('search','#5C6E8A',34)}<div>No lead survived the Teardown.</div><div style="font-size:12px;margin-top:4px">${esc(r.topReason||lessonsFrom(r).split('\n')[0]||'Try a wider area, a broader ideal client, or a lower price range.')}</div></div>`;
   if(r.outcome==='found')body=renderTop(r);
-  return `<div class="card" style="margin-bottom:16px"><h3>${live?'Hunt in progress':'Hunt results'}</h3>${head}<div class="hsteps">${steps.join('')}</div>${notes}</div>${body}${!live&&r.removed.length?renderRemoved(r):''}`;
+  const costLine=r.calls?`<div style="color:var(--muted);font-size:12px;margin:-4px 0 10px" title="Estimated from list prices; the real bill may differ">${live?'Cost so far':'Hunt cost'}: <b>${usd(r.cost)}</b> <span style="color:var(--dim)">(estimate · ${r.calls} Claude call${r.calls===1?'':'s'}${r.searches?` · ${r.searches} web search${r.searches===1?'':'es'}`:''}${r.unpriced?` · ${r.unpriced} unpriced`:''})</span></div>`:'';
+  return `<div class="card" style="margin-bottom:16px"><h3>${live?'Hunt in progress':'Hunt results'}</h3>${head}${costLine}<div class="hsteps">${steps.join('')}</div>${notes}</div>${body}${!live&&r.removed.length?renderRemoved(r):''}`;
 }
 
 function contactHtml(c){

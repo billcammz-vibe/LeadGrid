@@ -9,6 +9,7 @@ import { auditSite } from './server/siteAudit.js';
 import { runHuntStage } from './server/hunter.js';
 import { requireAuth } from './server/requireAuth.js';
 import { rateLimit } from './server/cache.js';
+import { createTracker, tokenOf } from './server/usage.js';
 
 function readJsonBody(req) {
   return new Promise((resolve) => {
@@ -94,7 +95,7 @@ function backendApiPlugin() {
         const body = await readJsonBody(req);
         try {
           await rateLimit(user.id, { route: 'generate-email', capacity: 20, refillPerSec: 0.5 }); // Claude call, real money
-          const draft = await generateEmailDraft(body);
+          const draft = await createTracker({ token: tokenOf(req), route: 'generate-email' }).run(() => generateEmailDraft(body));
           res.end(JSON.stringify(draft));
         } catch (err) {
           res.statusCode = err.status || 500;
@@ -120,7 +121,7 @@ function backendApiPlugin() {
         const body = await readJsonBody(req);
         try {
           await rateLimit(user.id, { route: 'summarize-reviews', capacity: 20, refillPerSec: 0.5 }); // Claude call, real money
-          const out = await summarizeReviews(body);
+          const out = await createTracker({ token: tokenOf(req), route: 'summarize-reviews' }).run(() => summarizeReviews(body));
           res.end(JSON.stringify(out));
         } catch (err) {
           res.statusCode = err.status || 500;
@@ -147,7 +148,7 @@ function backendApiPlugin() {
         try {
           await rateLimit(user.id, { route: 'assistant', capacity: 15, refillPerSec: 0.25 }); // up to 8 Claude calls per question
           const token = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
-          const out = await runAssistant({ messages: body.messages, token });
+          const out = await createTracker({ token, route: 'assistant' }).run(() => runAssistant({ messages: body.messages, token }));
           res.end(JSON.stringify(out));
         } catch (err) {
           res.statusCode = err.status || 500;
@@ -173,11 +174,12 @@ function backendApiPlugin() {
         const body = await readJsonBody(req);
         try {
           await rateLimit(user.id, { route: 'hunt', capacity: 120, refillPerSec: 1 }); // a hunt is ~50 calls across stages, some with web search
-          const out = await runHuntStage(body);
-          res.end(JSON.stringify(out));
+          const tracker = createTracker({ token: tokenOf(req), route: 'hunt', stage: String((body || {}).stage || ''), runId: String((body || {}).runId || '').slice(0, 64) || null });
+          const out = await tracker.run(() => runHuntStage(body));
+          res.end(JSON.stringify({ ...out, usage: tracker.totals }));
         } catch (err) {
           res.statusCode = err.status || 500;
-          res.end(JSON.stringify({ error: err.message }));
+          res.end(JSON.stringify({ error: err.message, usage: err.usage }));
         }
       });
 

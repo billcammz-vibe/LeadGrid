@@ -1,6 +1,7 @@
 const { runAssistant } = require('../server/assistant');
 const { requireAuth } = require('../server/requireAuth');
 const { rateLimit } = require('../server/cache');
+const { createTracker, tokenOf } = require('../server/usage');
 
 module.exports = async (req, res) => {
   if (req.method !== 'POST') {
@@ -22,7 +23,7 @@ module.exports = async (req, res) => {
     // One question can trigger several Claude calls (tool-use loop), so the bucket is tighter.
     await rateLimit(user.id, { route: 'assistant', capacity: 15, refillPerSec: 0.25 }); // up to 8 Claude calls per question
     const token = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
-    const out = await runAssistant({ messages: (body || {}).messages, token });
+    const out = await createTracker({ token, route: 'assistant' }).run(() => runAssistant({ messages: (body || {}).messages, token }));
     res.status(200).json(out);
   } catch (err) {
     if (err.retryAfterMs) res.setHeader('Retry-After', Math.ceil(err.retryAfterMs / 1000));

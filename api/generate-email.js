@@ -1,6 +1,7 @@
 const { generateEmailDraft } = require('../server/generateEmail');
 const { requireAuth } = require('../server/requireAuth');
 const { rateLimit } = require('../server/cache');
+const { createTracker, tokenOf } = require('../server/usage');
 
 module.exports = async (req, res) => {
   if (req.method !== 'POST') {
@@ -20,7 +21,7 @@ module.exports = async (req, res) => {
   }
   try {
     await rateLimit(user.id, { route: 'generate-email', capacity: 20, refillPerSec: 0.5 }); // Claude call, real money
-    const draft = await generateEmailDraft(body || {});
+    const draft = await createTracker({ token: tokenOf(req), route: 'generate-email' }).run(() => generateEmailDraft(body || {}));
     res.status(200).json(draft);
   } catch (err) {
     if (err.retryAfterMs) res.setHeader('Retry-After', Math.ceil(err.retryAfterMs / 1000));
