@@ -188,6 +188,7 @@ export default defineConfig(({ mode }) => {
   if (env.VITE_GOOGLE_API_KEY) process.env.VITE_GOOGLE_API_KEY = env.VITE_GOOGLE_API_KEY;
   if (env.VITE_SUPABASE_URL) process.env.VITE_SUPABASE_URL = env.VITE_SUPABASE_URL;
   if (env.VITE_SUPABASE_ANON_KEY) process.env.VITE_SUPABASE_ANON_KEY = env.VITE_SUPABASE_ANON_KEY;
+  if (env.LEADGRID_ALLOWED_EMAILS) process.env.LEADGRID_ALLOWED_EMAILS = env.LEADGRID_ALLOWED_EMAILS; // read by server/requireAuth.js
 
   return {
     plugins: [backendApiPlugin()],

@@ -1,8 +1,14 @@
 -- LeadGrid schema — paste this into the Supabase SQL editor (SQL Editor > New query > Run).
--- Single-owner app: RLS just requires "authenticated", no per-row ownership needed.
+-- This is the full, current schema for a FRESH project. An existing project gets here by running
+-- the files in migrations/ in order (the last one, 20261206000000_owner_scoped_rls.sql, adds the
+-- owner columns and policies below).
+--
+-- Every row has an owner_id (defaults to the signed-in user, so the app never has to send it) and
+-- row-level security lets each user see and change only their own rows.
 
 create table reps (
   id text primary key,
+  owner_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
   name text not null,
   init text,
   color text,
@@ -12,6 +18,7 @@ create table reps (
 
 create table leads (
   id text primary key,
+  owner_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
   source_id text,
   name text not null,
   cat text, city text, province text, postal text, street text, address text,
@@ -43,6 +50,7 @@ create table leads (
 -- Append-only per-lead activity log (stage changes, notes, next-action edits, outreach).
 create table lead_history (
   id uuid primary key default gen_random_uuid(),
+  owner_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
   lead_id text references leads(id) on delete cascade,
   at timestamptz default now(),
   kind text not null,                  -- created | stage_change | note | next_action | email_drafted
@@ -51,9 +59,11 @@ create table lead_history (
   created_at timestamptz default now()
 );
 create index lead_history_lead_id_at on lead_history (lead_id, at desc);
+create index lead_history_owner_id on lead_history (owner_id);
 
 create table events (
   id uuid primary key default gen_random_uuid(),
+  owner_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
   lead_id text references leads(id) on delete cascade,
   rep_id text references reps(id) on delete cascade,
   type text,
@@ -61,6 +71,8 @@ create table events (
   duration_minutes int default 30,
   created_at timestamptz default now()
 );
+create index events_owner_id on events (owner_id);
+create index events_lead_id on events (lead_id);
 
 -- Keep updated_at honest on every UPDATE, so the dashboard's "recent activity"
 -- feed (built off this column) reflects real edits, not just inserts.
@@ -71,42 +83,136 @@ $$ language plpgsql;
 create trigger leads_set_updated_at before update on leads
   for each row execute function set_updated_at();
 
--- One CRM lead per source business: source_id is the Google Place id a lead was imported from,
--- so a unique index on it (where set) stops the same business being added twice. Partial, so
--- manually-created leads with a null source_id are unaffected.
+-- One CRM lead per source business PER OWNER: source_id is the Google Place id a lead was imported
+-- from, so this stops the same business being added twice by the same user (without stopping a
+-- different user from saving it). Partial, so manually-created leads with a null source_id are unaffected.
 create unique index if not exists leads_source_id_unique
-  on leads (source_id)
+  on leads (owner_id, source_id)
   where source_id is not null;
-
-alter table reps enable row level security;
-alter table leads enable row level security;
-alter table events enable row level security;
-alter table lead_history enable row level security;
-
-create policy "authenticated only" on reps for all using (auth.role() = 'authenticated');
-create policy "authenticated only" on leads for all using (auth.role() = 'authenticated');
-create policy "authenticated only" on events for all using (auth.role() = 'authenticated');
-create policy "authenticated only" on lead_history for all using (auth.role() = 'authenticated');
+create index leads_owner_id on leads (owner_id);
+create index reps_owner_id on reps (owner_id);
 
 -- Client Hunter (see migrations/20261119000000_client_hunter.sql)
+-- hunter_settings holds one saved brief per user, so its key is (owner_id, id).
 create table if not exists hunter_settings (
-  id text primary key default 'default',
+  id text not null default 'default',
+  owner_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
   brief jsonb not null default '{}',
-  updated_at timestamptz default now()
+  updated_at timestamptz default now(),
+  primary key (owner_id, id)
 );
 
 create table if not exists hunts (
   id uuid primary key default gen_random_uuid(),
+  owner_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
   created_at timestamptz default now(),
   brief jsonb not null default '{}',
   status text default 'done',          -- done | none_found
   summary text,                        -- one-line result, shown in the history list
   result jsonb not null default '{}'   -- leads, removals, scores, ballots, final checks, top 3 + drafts
 );
-create index if not exists hunts_created_at on hunts (created_at desc);
+create index if not exists hunts_owner_id on hunts (owner_id, created_at desc);
 
+alter table reps enable row level security;
+alter table leads enable row level security;
+alter table events enable row level security;
+alter table lead_history enable row level security;
 alter table hunter_settings enable row level security;
 alter table hunts enable row level security;
 
-create policy "authenticated only" on hunter_settings for all using (auth.role() = 'authenticated');
-create policy "authenticated only" on hunts for all using (auth.role() = 'authenticated');
+/* ---------------------------------------------------------------------------------------------
+   Row-level security — owner-scoped. Same policies as migrations/20261206000000_owner_scoped_rls.sql
+   (see the comments there for the reasoning). Short version:
+     * USING      = which existing rows you may see / change / delete.
+     * WITH CHECK = what a row must look like after you write it (owner_id must be you).
+     * (select auth.uid()) is evaluated once per query instead of once per row.
+     * reps / leads / hunter_settings / hunts: owner_id = you.
+     * leads may only be assigned to one of your own reps.
+     * events / lead_history: allowed only if their parent lead is yours (events' rep must be yours too).
+   --------------------------------------------------------------------------------------------- */
+
+-- reps
+create policy "reps_select_own" on reps for select to authenticated
+  using (owner_id = (select auth.uid()));
+create policy "reps_insert_own" on reps for insert to authenticated
+  with check (owner_id = (select auth.uid()));
+create policy "reps_update_own" on reps for update to authenticated
+  using (owner_id = (select auth.uid()))
+  with check (owner_id = (select auth.uid()));
+create policy "reps_delete_own" on reps for delete to authenticated
+  using (owner_id = (select auth.uid()));
+
+-- leads
+create policy "leads_select_own" on leads for select to authenticated
+  using (owner_id = (select auth.uid()));
+create policy "leads_insert_own" on leads for insert to authenticated
+  with check (
+    owner_id = (select auth.uid())
+    and (rep_id is null or exists (select 1 from reps r where r.id = leads.rep_id and r.owner_id = (select auth.uid())))
+  );
+create policy "leads_update_own" on leads for update to authenticated
+  using (owner_id = (select auth.uid()))
+  with check (
+    owner_id = (select auth.uid())
+    and (rep_id is null or exists (select 1 from reps r where r.id = leads.rep_id and r.owner_id = (select auth.uid())))
+  );
+create policy "leads_delete_own" on leads for delete to authenticated
+  using (owner_id = (select auth.uid()));
+
+-- events (follow the parent lead)
+create policy "events_select_via_lead" on events for select to authenticated
+  using (exists (select 1 from leads l where l.id = events.lead_id and l.owner_id = (select auth.uid())));
+create policy "events_insert_via_lead" on events for insert to authenticated
+  with check (
+    owner_id = (select auth.uid())
+    and exists (select 1 from leads l where l.id = events.lead_id and l.owner_id = (select auth.uid()))
+    and (rep_id is null or exists (select 1 from reps r where r.id = events.rep_id and r.owner_id = (select auth.uid())))
+  );
+create policy "events_update_via_lead" on events for update to authenticated
+  using (exists (select 1 from leads l where l.id = events.lead_id and l.owner_id = (select auth.uid())))
+  with check (
+    owner_id = (select auth.uid())
+    and exists (select 1 from leads l where l.id = events.lead_id and l.owner_id = (select auth.uid()))
+    and (rep_id is null or exists (select 1 from reps r where r.id = events.rep_id and r.owner_id = (select auth.uid())))
+  );
+create policy "events_delete_via_lead" on events for delete to authenticated
+  using (exists (select 1 from leads l where l.id = events.lead_id and l.owner_id = (select auth.uid())));
+
+-- lead_history (follow the parent lead)
+create policy "lead_history_select_via_lead" on lead_history for select to authenticated
+  using (exists (select 1 from leads l where l.id = lead_history.lead_id and l.owner_id = (select auth.uid())));
+create policy "lead_history_insert_via_lead" on lead_history for insert to authenticated
+  with check (
+    owner_id = (select auth.uid())
+    and exists (select 1 from leads l where l.id = lead_history.lead_id and l.owner_id = (select auth.uid()))
+  );
+create policy "lead_history_update_via_lead" on lead_history for update to authenticated
+  using (exists (select 1 from leads l where l.id = lead_history.lead_id and l.owner_id = (select auth.uid())))
+  with check (
+    owner_id = (select auth.uid())
+    and exists (select 1 from leads l where l.id = lead_history.lead_id and l.owner_id = (select auth.uid()))
+  );
+create policy "lead_history_delete_via_lead" on lead_history for delete to authenticated
+  using (exists (select 1 from leads l where l.id = lead_history.lead_id and l.owner_id = (select auth.uid())));
+
+-- hunter_settings
+create policy "hunter_settings_select_own" on hunter_settings for select to authenticated
+  using (owner_id = (select auth.uid()));
+create policy "hunter_settings_insert_own" on hunter_settings for insert to authenticated
+  with check (owner_id = (select auth.uid()));
+create policy "hunter_settings_update_own" on hunter_settings for update to authenticated
+  using (owner_id = (select auth.uid()))
+  with check (owner_id = (select auth.uid()));
+create policy "hunter_settings_delete_own" on hunter_settings for delete to authenticated
+  using (owner_id = (select auth.uid()));
+
+-- hunts
+create policy "hunts_select_own" on hunts for select to authenticated
+  using (owner_id = (select auth.uid()));
+create policy "hunts_insert_own" on hunts for insert to authenticated
+  with check (owner_id = (select auth.uid()));
+create policy "hunts_update_own" on hunts for update to authenticated
+  using (owner_id = (select auth.uid()))
+  with check (owner_id = (select auth.uid()));
+create policy "hunts_delete_own" on hunts for delete to authenticated
+  using (owner_id = (select auth.uid()));

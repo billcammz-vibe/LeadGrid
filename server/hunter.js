@@ -10,8 +10,12 @@ const net = require('node:net');
 const Anthropic = require('@anthropic-ai/sdk');
 const AnthropicClient = Anthropic.default || Anthropic;
 
-const MODEL = 'claude-sonnet-5';
-const WEB_SEARCH_TOOL = { type: 'web_search_20250305', name: 'web_search', max_uses: 5 };
+// Two tiers: the strong model for the judgment-heavy, user-facing stages (scouts, ruling, drafts) and a
+// cheap fast one for the high-volume checks (teardown, judges, votes, final checks). Override with env vars.
+const MODEL = process.env.HUNTER_MODEL || 'claude-sonnet-5';
+const CHEAP_MODEL = process.env.HUNTER_CHEAP_MODEL || 'claude-haiku-5-5';
+// Web search is billed per search regardless of model, so cap how many each scout may run.
+const WEB_SEARCH_TOOL = { type: 'web_search_20250305', name: 'web_search', max_uses: Number(process.env.HUNTER_MAX_SEARCHES) || 3 };
 
 /* ------------------------------------------------------------------ roles */
 
@@ -126,14 +130,14 @@ function client() {
 // One Claude call, optionally with web search. Handles `pause_turn` (a long search turn the API
 // hands back to be continued). Returns the final text plus every URL the search actually returned,
 // so scouts can't cite a link that never came out of a real search.
-async function ask({ system, user, search = false, maxTokens = 2500, effort = 'low' }) {
+async function ask({ system, user, search = false, maxTokens = 2500, effort = 'low', model = MODEL }) {
   const messages = [{ role: 'user', content: user }];
   const seen = new Set();
   let msg;
   for (let turn = 0; turn < 4; turn++) {
     try {
       msg = await client().messages.create({
-        model: MODEL,
+        model,
         max_tokens: maxTokens,
         output_config: { effort },
         system,
@@ -347,7 +351,7 @@ async function teardownStage({ brief, leads }) {
       (l.proof || []).map((p) => `Proof claimed: ${p.url} — "${p.shows}" (${p.date})`).join('\n') + '\n' +
       pages.map((p) => `Fetched ${p.url}: ${p.ok ? `[opened] ${p.text || '(no text)'}` : '[could not be opened]'}`).join('\n')
     ).join('\n\n---\n\n');
-    const { text } = await ask({ system, user: `${briefText(brief)}\n\n${body}`, maxTokens: 2500 });
+    const { text } = await ask({ system, user: `${briefText(brief)}\n\n${body}`, maxTokens: 2500, model: CHEAP_MODEL });
     const parsed = parseJson(text);
     const byId = new Map((parsed.verdicts || []).map((v) => [String(v.id), v]));
     forClaude.forEach(({ lead }) => {
@@ -368,7 +372,7 @@ async function judgeStage({ brief, leads, judge }) {
     `You are the ${judge.toUpperCase()} judge. Score every surviving lead from 1 to 10 on one question only — ` +
     `${JUDGES[judge]}\nUse only the evidence given. One line of reasoning per lead.\n` +
     `Reply with ONLY this JSON: {"scores":[{"id":"","score":7,"why":"one line"}]}`;
-  const { text } = await ask({ system, user: `${briefText(brief)}\n\n${packText(leads)}`, maxTokens: 3000 });
+  const { text } = await ask({ system, user: `${briefText(brief)}\n\n${packText(leads)}`, maxTokens: 3000, model: CHEAP_MODEL });
   const parsed = parseJson(text);
   const byId = new Map((parsed.scores || []).map((s) => [String(s.id), s]));
   const scores = leads.map((l) => {
@@ -399,7 +403,7 @@ async function voteStage({ brief, leads, voter }) {
     `(best first) from the pack — the ones most likely to actually pay the user. Weigh the proof, the ` +
     `Teardown's notes and the judges' scores, but use your own judgment. If there are fewer than 3 leads, ` +
     `rank them all.\nReply with ONLY this JSON: {"ranking":["id","id","id"],"why":"one sentence"}`;
-  const { text } = await ask({ system, user: `${briefText(brief)}\n\n${packText(pack)}`, maxTokens: 600 });
+  const { text } = await ask({ system, user: `${briefText(brief)}\n\n${packText(pack)}`, maxTokens: 600, model: CHEAP_MODEL });
   const parsed = parseJson(text);
   let ranking = [...new Set((Array.isArray(parsed.ranking) ? parsed.ranking : []).map(String))].filter((id) => ids.has(id)).slice(0, 3);
   // A scout may not rank its own lead first: move it down a place.
@@ -416,7 +420,7 @@ async function finalStage({ brief, leads, voter }) {
     `${leads.length} paying?" Say "no" if any one of them is unlikely to pay, and name which lead and why. ` +
     `Say "yes" only if you would genuinely stake your name on all of them.\n` +
     `Reply with ONLY this JSON: {"answer":"yes or no","leadId":"id of the weak lead, or empty if yes","reason":"required if no"}`;
-  const { text } = await ask({ system, user: `${briefText(brief)}\n\n${packText(leads)}`, maxTokens: 500 });
+  const { text } = await ask({ system, user: `${briefText(brief)}\n\n${packText(leads)}`, maxTokens: 500, model: CHEAP_MODEL });
   const parsed = parseJson(text);
   const no = String(parsed.answer).toLowerCase().startsWith('n');
   const ids = new Set(leads.map((l) => l.id));
