@@ -138,4 +138,8 @@ async function resolveSocials({ url, name, city } = {}) {
   return out;
 }
 
-module.exports = { fetchSocialsFor };
+// `internals` is exposed for the unit tests only (tests/extractSocials.test.js); app code uses fetchSocialsFor.
+module.exports = {
+  fetchSocialsFor,
+  internals: { extractFromHtml, extractFromUrl, titleMatchesName, significantTokens, resolveSocials, INSTAGRAM_SKIP, FACEBOOK_SKIP },
+};

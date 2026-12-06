@@ -505,4 +505,5 @@ async function runHuntStage(body) {
   return fn(body);
 }
 
-module.exports = { runHuntStage, SCOUTS, REMOVAL_CODES };
+// `internals` is exposed for the unit tests only (tests/hunter.test.js).
+module.exports = { runHuntStage, SCOUTS, REMOVAL_CODES, internals: { normUrl, clip } };

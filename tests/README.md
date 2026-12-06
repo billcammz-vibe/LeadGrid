@@ -1,0 +1,26 @@
+# Tests
+
+`npm test` (one run) · `npm run test:watch` · `npm run test:coverage`
+
+## How the server modules are tested
+`server/` is CommonJS and loads its dependencies with `require`, which `vi.mock` cannot intercept.
+`tests/support/cjs.js` `loadFresh()` seeds Node's require cache with fakes (the Anthropic SDK, `safeFetch`,
+auth, etc.), then loads a fresh copy of the module under test. No production code is changed for this,
+apart from small test-only `internals` exports on `server/hunter.js` and `server/extractSocials.js`.
+Time-dependent code (rate limiter, cache TTL) is tested with fake timers so the maths is exact.
+
+## What is covered
+| File | Suite |
+|---|---|
+| `src/helpers.js` (gap detection, scoring, categories, formatting/escaping) | `helpers.test.js` |
+| `server/extractSocials.js` | `extractSocials.test.js` |
+| `server/safeFetch.js` (`isPrivateIp`, `assertPublicUrl`, DNS guard) | `safeFetch.test.js` |
+| `server/hunter.js` (`normUrl`, scout / teardown / vote / structured-output loop) | `hunter.test.js` |
+| `server/cache.js` + the 429 / `Retry-After` handler contract | `cache.test.js` |
+
+## Deliberately not tested (see `vitest.config.js` coverage excludes)
+- Anything that needs the live services: Places, Geocoding, PageSpeed, Tavily, Upstash, Supabase RLS.
+- Prompt wording and live Claude behaviour (assistant, email drafts, review summaries): a mock only proves
+  the plumbing, not the quality of the output.
+- DOM view code in `src/*.js` (covered by ad-hoc jsdom checks, not committed).
+- Real network paths in `safeFetch` (redirect following, size caps, connect-time DNS pinning).

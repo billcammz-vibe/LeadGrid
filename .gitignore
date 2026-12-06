@@ -8,3 +8,4 @@ dist
 .env*
 supabase/.temp
 .claude/settings.local.json
+coverage/
