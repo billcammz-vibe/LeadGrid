@@ -3,13 +3,14 @@
 //   8 scouts search the live web -> the Teardown opens every proof link and removes weak leads ->
 //   3 judges score survivors -> all 12 vote alone -> all 12 final-check -> drafts for the top 3.
 // Nothing is ever sent: results are drafts the user copies. Winners can be added to the CRM.
-import {$,esc,escAttr,jsArg,safeHref,hash} from './helpers.js';
+import {$,esc,escAttr,safeHref,hash} from './helpers.js';
 import {ic} from './icons.js';
 import {LEADS,addedProspects} from './state.js';
 import {sb,apiFetch,dbError} from './sb.js';
 import {pickRepForNewLead,alreadyInCRM,saveNewLead} from './data.js';
 import {updateBadges} from './router.js';
 import {usd} from './usage.js';
+import {delegate} from './actions.js';
 
 /* ---- brief (saved in Supabase, editable per hunt) ---- */
 const DEFAULT_BRIEF={
@@ -376,7 +377,7 @@ export function renderHunter(){
   const inp=(id,label,val,ph,wide)=>`<div style="flex:${wide?'2 1 320px':'1 1 200px'};min-width:0"><div class="flbl">${label}</div><input id="${id}" value="${escAttr(val)}" placeholder="${escAttr(ph||'')}" class="hinput"></div>`;
   $('#v-hunter').innerHTML=`<div class="viewhead"><div><div class="t">Client Hunter</div><div class="s">12 Claudes find your next paying client — 8 scouts search the live web, a Teardown critic removes weak leads, 3 judges score the rest, then all 12 vote in secret. Drafts only: nothing is ever sent.</div></div></div>
     <div class="card" style="margin-bottom:16px">
-      <h3>The brief <span class="link" onclick="saveHunterBrief()">Save as default</span></h3>
+      <h3>The brief <span class="link" data-action="save-brief">Save as default</span></h3>
       <div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:12px">
         ${inp('hb-offer','What you sell',b.offer,'In plain words',true)}${inp('hb-price','Rough price range',b.price,'e.g. $1,500–$4,000 per project')}
       </div>
@@ -391,8 +392,8 @@ export function renderHunter(){
         <div style="color:var(--dim);font-size:12px;margin-top:8px">Also used to sign the outreach emails drafted from the CRM drawer.</div>
       </details>
       <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
-        <button class="btn" id="hunt-go" onclick="startHunt()">${ic('search','#fff')} Start hunt</button>
-        <button class="btn ghost" id="hunt-stop" onclick="stopHunt()" style="display:none">${ic('x')} Stop</button>
+        <button class="btn" id="hunt-go" data-action="start-hunt">${ic('search','#fff')} Start hunt</button>
+        <button class="btn ghost" id="hunt-stop" data-action="stop-hunt" style="display:none">${ic('x')} Stop</button>
         <span id="hb-saved" style="font-size:12px;color:var(--won)"></span>
         <span style="font-size:12px;color:var(--dim);flex:1;min-width:200px">A hunt makes roughly 50 Claude calls and takes several minutes. Use only public business information; check the cold-outreach rules where you and the recipient live before sending anything.</span>
       </div>
@@ -414,7 +415,7 @@ function paint(){
 function paintHistory(){
   const el=$('#hunterhistory'); if(!el)return;
   if(!H.history.length){el.innerHTML='';return;}
-  el.innerHTML=`<div class="card" style="margin-top:16px"><h3>Past hunts</h3>${H.history.map(h=>`<div class="hrow" onclick="openHunt(${jsArg(h.id)})"><span class="mono" style="color:var(--dim);font-size:12px;white-space:nowrap">${new Date(h.created_at).toLocaleString([], {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})}</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(h.summary||'')}</span>${h.cost==null?'':`<span class="mono" style="color:var(--dim);font-size:12px;white-space:nowrap" title="Estimated Claude cost of this hunt">${usd(h.cost)}${h.cost_unpriced?'+':''}</span>`}<span style="color:var(--blue-2);font-size:12px">Open</span></div>`).join('')}</div>`;
+  el.innerHTML=`<div class="card" style="margin-top:16px"><h3>Past hunts</h3>${H.history.map(h=>`<div class="hrow" data-action="open-hunt" data-id="${escAttr(h.id)}"><span class="mono" style="color:var(--dim);font-size:12px;white-space:nowrap">${new Date(h.created_at).toLocaleString([], {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})}</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(h.summary||'')}</span>${h.cost==null?'':`<span class="mono" style="color:var(--dim);font-size:12px;white-space:nowrap" title="Estimated Claude cost of this hunt">${usd(h.cost)}${h.cost_unpriced?'+':''}</span>`}<span style="color:var(--blue-2);font-size:12px">Open</span></div>`).join('')}</div>`;
 }
 
 const dot=s=>s==='done'?'✓':s==='run'?'…':s==='fail'?'✕':'·';
@@ -455,10 +456,10 @@ function renderTop(r){
       <div class="hrow2"><span class="hk">Proof</span><ul class="hlist">${l.proof.map(p=>`<li><a href="${escAttr(safeHref(p.url))}" target="_blank" rel="noopener">${esc(host(p.url))}</a> — ${esc(p.shows)} <span style="color:var(--dim)">(${esc(p.date||'undated')})</span></li>`).join('')}</ul></div>
       <div class="hrow2"><span class="hk">Vote</span>${esc(l.points)} points · ${esc(l.yes)} of ${esc(l.of)} said yes${l.scores?` · judges: ${JUDGES.filter(j=>l.scores[j.id]!=null).map(j=>`${j.name} ${esc(l.scores[j.id])}`).join(', ')}`:''}</div>
       <div class="hrow2"><span class="hk">Contact</span>${contactHtml(l.contact)}</div>
-      <div class="hrow2"><span class="hk">First message</span>${d?`<div class="hmsg">${esc(d.message)}</div><div style="color:var(--dim);font-size:11.5px;margin-top:4px">${esc(d.words)} words · draft only — you send it</div>`:`<span style="color:var(--dim)">${r.draftError?`Drafting failed (${esc(r.draftError)}) — <a style="cursor:pointer" onclick="redraft()">retry</a>`:'No draft yet.'}</span>`}</div>
+      <div class="hrow2"><span class="hk">First message</span>${d?`<div class="hmsg">${esc(d.message)}</div><div style="color:var(--dim);font-size:11.5px;margin-top:4px">${esc(d.words)} words · draft only — you send it</div>`:`<span style="color:var(--dim)">${r.draftError?`Drafting failed (${esc(r.draftError)}) — <a style="cursor:pointer" data-action="redraft">retry</a>`:'No draft yet.'}</span>`}</div>
       <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">
-        ${d?`<button class="btn ghost" id="hcopy-${i}" onclick="copyHunterMessage(${i})">Copy message</button>`:''}
-        ${added?'<span style="color:var(--won);font-size:12px;font-weight:600;align-self:center">✓ In CRM</span>':`<button class="btn" id="hadd-${i}" onclick="addHunterLead(${i})">${ic('plus','#fff')} Add to CRM</button>`}
+        ${d?`<button class="btn ghost" id="hcopy-${i}" data-action="copy-message" data-id="${i}">Copy message</button>`:''}
+        ${added?'<span style="color:var(--won);font-size:12px;font-weight:600;align-self:center">✓ In CRM</span>':`<button class="btn" id="hadd-${i}" data-action="add-hunter-lead" data-id="${i}">${ic('plus','#fff')} Add to CRM</button>`}
       </div></div></div>`;
   }).join('');
   const dis=r.disagreement.length?`<div class="card" style="margin-bottom:16px;border-color:rgba(245,165,36,.45)"><h3>Not everyone agreed</h3><div style="color:var(--muted);font-size:12.5px;margin-bottom:8px">The final check did not end unanimous. Here is every “no”, unedited:</div>${r.disagreement.map(n=>`<div style="font-size:13px;margin-bottom:8px"><b>${esc(n.label)}</b> on <b>${esc(n.leadName)}</b>: ${esc(n.reason)}${n.ruling?`<div style="color:var(--dim);font-size:12px">Teardown: ${esc(n.ruling)}</div>`:''}</div>`).join('')}</div>`:'';
@@ -468,3 +469,13 @@ function renderTop(r){
 function renderRemoved(r){
   return `<details class="card" style="margin-bottom:16px"><summary style="cursor:pointer;font-weight:600;font-size:13px">What the Teardown removed (${r.removed.length})</summary><div style="margin-top:10px">${r.removed.map(x=>`<div style="font-size:12.5px;margin-bottom:6px"><b>${esc(x.lead.name)}</b> <span style="color:var(--dim)">— ${esc(REMOVAL_LABEL[x.code]||x.code)}.</span> ${esc(x.reason)}</div>`).join('')}</div></details>`;
 }
+
+delegate($('#v-hunter'),{
+  'save-brief':()=>saveHunterBrief(),
+  'start-hunt':()=>startHunt(),
+  'stop-hunt':()=>stopHunt(),
+  'redraft':()=>redraft(),
+  'open-hunt':({id})=>openHunt(id),
+  'copy-message':({id})=>copyHunterMessage(Number(id)),
+  'add-hunter-lead':({id})=>addHunterLead(Number(id)),
+});

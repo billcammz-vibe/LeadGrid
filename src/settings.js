@@ -2,9 +2,10 @@
 // workspace_settings (one owner-scoped row): service packages, stage probabilities, the Lead Finder's
 // business types and area suggestions, and gap severity weights. Nothing here is a guess about the
 // user's business: each list starts from the plain defaults it always had and says so.
-import {$,esc,escAttr,jsArg,money} from './helpers.js';
+import {$,esc,escAttr,money} from './helpers.js';
 import {SETTINGS,DEFAULT_STAGE_PROB,PROB_STAGES,DEFAULT_SEARCH_TYPES,DEFAULT_AREA_SUGGESTIONS,DEFAULT_GAP_WEIGHTS,GAP_TYPES,stageOf} from './state.js';
 import {sb,dbError} from './sb.js';
+import {delegate} from './actions.js';
 
 let draft=null; // working copy while the settings form is open
 
@@ -89,7 +90,7 @@ export function renderSettings(){
   if(!draft)draft=snapshot();
   $('#v-settings').innerHTML=`
     <div class="viewhead"><div><div class="t">Settings</div><div class="s">Your service packages, pipeline odds, Lead Finder searches and gap weights</div></div>
-      <button class="btn" onclick="saveSettings()">Save settings</button></div>
+      <button class="btn" data-action="save-settings">Save settings</button></div>
     <div class="grid2">
       <div class="card"><h3>Service packages</h3>
         <div class="enrichnote" style="margin:0 0 12px">Pick one of these in a lead to set its deal value, or type a custom amount there. Price is in dollars.</div>
@@ -97,9 +98,9 @@ export function renderSettings(){
           <div class="pkgrow" data-id="${escAttr(p.id)}">
             <input class="emsubj pkgname" placeholder="Package name — e.g. Starter website" value="${escAttr(p.name)}">
             <input class="emsubj pkgprice" type="number" min="0" step="1" placeholder="Price" value="${escAttr(p.price)}">
-            <button class="rowdel" title="Remove package" onclick="removePackage(${jsArg(p.id)})">✕</button>
+            <button class="rowdel" title="Remove package" data-action="remove-package" data-id="${escAttr(p.id)}">✕</button>
           </div>`).join(''):'<div style="color:var(--dim);font-size:13px;margin-bottom:8px">No packages yet — add the services you sell.</div>'}</div>
-        <button class="btn ghost" onclick="addPackage()">+ Add package</button>
+        <button class="btn ghost" data-action="add-package">+ Add package</button>
       </div>
       <div class="card"><h3>Stage probabilities</h3>
         <div class="enrichnote" style="margin:0 0 12px">Chance (%) that a lead in each open stage becomes a win. The dashboard’s weighted pipeline is each valued lead’s amount × this. The starting numbers are plain defaults — set them to your real close rates.</div>
@@ -113,9 +114,9 @@ export function renderSettings(){
           <div class="strow">
             <input class="emsubj stcat" placeholder="Label — e.g. Dental" value="${escAttr(t.cat)}">
             <input class="emsubj stterm" placeholder="Search for — e.g. dentists" value="${escAttr(t.term)}">
-            <button class="rowdel" title="Remove" onclick="removeSearchType(${i})">✕</button>
+            <button class="rowdel" title="Remove" data-action="remove-search-type" data-id="${i}">✕</button>
           </div>`).join('')}</div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn ghost" onclick="addSearchType()">+ Add type</button><button class="btn ghost" onclick="resetSearchTypes()">Reset to starting list</button></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn ghost" data-action="add-search-type">+ Add type</button><button class="btn ghost" data-action="reset-search-types">Reset to starting list</button></div>
       </div>
       <div class="card"><h3>Area suggestions</h3>
         <div class="enrichnote" style="margin:0 0 12px">The dropdown under the Finder’s Area box — one per line. It’s only a convenience: you can still type any area.</div>
@@ -184,3 +185,12 @@ export async function saveSettings(){
   const m=$('#settings-msg'); if(m)m.innerHTML=`<span style="color:var(--won)">Saved ✓</span>`;
 }
 export const packageLabel=p=>`${p.name} — ${money(p.price)}`;
+
+delegate($('#v-settings'),{
+  'save-settings':()=>saveSettings(),
+  'add-package':()=>addPackage(),
+  'remove-package':({id})=>removePackage(id),
+  'add-search-type':()=>addSearchType(),
+  'remove-search-type':({id})=>removeSearchType(Number(id)),
+  'reset-search-types':()=>resetSearchTypes(),
+});
