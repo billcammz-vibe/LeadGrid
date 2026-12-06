@@ -147,15 +147,19 @@ export function hash(s){let h=0;for(let i=0;i<s.length;i++)h=(h*31+s.charCodeAt(
 
 /* ---- Google Places → internal business shape ---- */
 export function comp(p,type){const c=(p.addressComponents||[]).find(x=>(x.types||[]).includes(type));return c?(c.shortText||c.longText||''):'';}
-// Google returns at most 5 "most relevant" reviews per place, so this only ever sees those.
-function placeComplaints(p){
+// Google returns at most 5 "most relevant" reviews per place, so this only ever sees those. ALL of
+// them are kept (not just the complaints) so the review summary reads the real mix; `complaint`
+// marks the ones that feed gap detection. `full:true` marks rows saved this way — older leads only
+// kept the complaint reviews, and the summary panel says so.
+function placeReviews(p){
   return (p.reviews||[]).map(r=>{
     const text=((r.text&&r.text.text)||'').trim();
     const orig=((r.originalText&&r.originalText.text)||'').trim();
     const rating=r.rating||0;
+    if(!(text||orig))return null;
     const theme=rating<=4?(complaintTheme(text)||complaintTheme(orig)):null;
-    return theme?{author:(r.authorAttribution&&r.authorAttribution.displayName)||'A customer',rating,
-      time:r.relativePublishTimeDescription||'',text:text||orig,theme,complaint:true}:null;
+    return {author:(r.authorAttribution&&r.authorAttribution.displayName)||'A customer',rating,
+      time:r.relativePublishTimeDescription||'',text:text||orig,theme:theme||null,complaint:!!theme,full:true};
   }).filter(Boolean);
 }
 export function placeToBusiness(p,queryCat){
@@ -182,7 +186,7 @@ export function placeToBusiness(p,queryCat){
     value:1400+((p.userRatingCount||0)>150?400:200),
     email:null,                                   // Places doesn't return email — enrich later
     socials:{instagram:null,facebook:null,google:p.googleMapsUri?'Google Business Profile':null},
-    reviews:placeComplaints(p),                   // only the reviews that complain about replies / booking
+    reviews:placeReviews(p),                      // every review Google returned; .complaint marks no-reply / can't-book ones
     hot:false
   };
   b.gaps=detectGaps(b);

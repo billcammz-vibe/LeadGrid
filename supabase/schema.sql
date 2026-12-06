@@ -35,6 +35,7 @@ create table leads (
   demand_signal numeric,
   business_status text,
   site_audit jsonb,                    -- PageSpeed/Lighthouse audit for leads with a website; null = not checked
+  review_summary jsonb,                -- cached Claude summary of the real Google reviews; null = not generated
   stage text default 'new',            -- new | contacted | replied | won | lost
   notes text,
   next_action text,

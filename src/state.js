@@ -58,19 +58,6 @@ export const AREA_SUGGESTIONS=[
   'Muscat, Oman','Salalah, Oman','Sohar, Oman','Nizwa, Oman','Sur, Oman','Rustaq, Oman',
 ];
 
-// Review themes for the "what their reviews say" heuristic (src/outreach.js genReview). Category-
-// based, not region-based — applies the same regardless of where the business is.
-export const REVIEW_THEMES={
-  'Nail Salon':{pros:['clean, relaxing space','friendly, skilled technicians','great nail art'],cons:['occasional wait times','phone-only booking']},
-  'HVAC':{pros:['fast response times','honest, upfront pricing','knowledgeable techs'],cons:['scheduling delays in peak season']},
-  'Plumbing':{pros:['quick emergency service','fair quotes','tidy workmanship'],cons:['sometimes hard to reach by phone']},
-  'Restaurant':{pros:['great food','generous portions','warm service'],cons:['long weekend waits','no online ordering']},
-  'Auto Repair':{pros:['trustworthy diagnosis','fair pricing'],cons:['communication could be smoother']},
-  'Dental':{pros:['gentle, caring staff','modern, clean office'],cons:['wait times','billing questions']},
-  'Landscaping':{pros:['reliable crews','tidy, detailed work'],cons:['scheduling flexibility']},
-  'Fitness':{pros:['motivating trainers','clean equipment'],cons:['peak-hour crowding']},
-  'Pet Grooming':{pros:['gentle with anxious pets','great haircuts','clean, calm space'],cons:['limited weekend slots','booking can be slow']}
-};
 export const AI_SUGG=['Top leads to call today','Which rep is underloaded?','Summarize an area','Unanswered-complaint leads'];
 
 /* ---- live collections (mutated in place, never reassigned) ---- */
