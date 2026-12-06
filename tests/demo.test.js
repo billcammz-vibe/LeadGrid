@@ -153,7 +153,7 @@ describe('fake /api/*', () => {
 });
 
 describe('fixture hygiene — everything is fictional', () => {
-  const everything = JSON.stringify({ leads: F.leads, reps: F.reps, events: F.events, history: F.history, hunts: F.hunts, brief: F.brief, api: F.api, cast: CAST, user: F.demoUser });
+  const everything = JSON.stringify({ leads: F.leads, reps: F.reps, events: F.events, history: F.history, hunts: F.hunts, brief: F.brief, api: F.api, cast: CAST, user: F.demoUser, consent: F.consent, suppressions: F.suppressions });
   it('every URL host is on a reserved, never-resolving name', () => {
     const hosts = [...everything.matchAll(/https?:\/\/([a-z0-9.-]+)/gi)].map((m) => m[1].toLowerCase());
     expect(hosts.length).toBeGreaterThan(30);
@@ -243,5 +243,48 @@ describe('scripted Client Hunter replay', () => {
   });
   it('an unknown stage is a 400 error, like the real endpoint', () => {
     expect(() => huntStage({ stage: 'bogus' })).toThrow(/Unknown stage/);
+  });
+});
+
+describe('consent log + suppression list in the demo', () => {
+  it('seeds both tables, including one lifted entry', async () => {
+    expect((await backend.sb.from('consent_records').select('*')).data.length).toBe(F.consent.length);
+    const sup = (await backend.sb.from('suppressions').select('*')).data;
+    expect(sup.length).toBe(3);
+    expect(sup.filter((s) => s.lifted_at)).toHaveLength(1);
+  });
+  it('drafting to a suppressed lead is refused with 409, like the real route', async () => {
+    const r = await call('/api/generate-email', { to: 'info@eastside-autocare.example', lead: { name: 'Eastside Auto Care (sample)', web: 'https://eastside-autocare.example' } });
+    expect(r.status).toBe(409);
+    expect(r.data.code).toBe('suppressed');
+  });
+  it('a domain suppression blocks other mailboxes at the lead’s website domain', async () => {
+    const r = await call('/api/generate-email', { to: '', lead: { name: 'X (sample)', web: 'https://www.northwind-dental.example' } });
+    expect(r.status).toBe(409);
+  });
+  it('a clean lead still drafts, and lifted entries do not block', async () => {
+    expect((await call('/api/generate-email', { to: 'owner@oldclinic.example', lead: { name: 'Old Clinic (sample)' } })).status).toBe(200);
+    expect((await call('/api/generate-email', { to: 'reception@harbourfront-physio.example', lead: { name: 'H (sample)' } })).status).toBe(200);
+  });
+  it('adding a suppression takes effect immediately; a duplicate active one is rejected (23505)', async () => {
+    expect((await backend.sb.from('suppressions').insert({ address: 'reception@harbourfront-physio.example', reason: 'unsubscribed' })).error).toBeNull();
+    expect((await call('/api/generate-email', { to: 'reception@harbourfront-physio.example', lead: {} })).status).toBe(409);
+    expect((await backend.sb.from('suppressions').insert({ address: 'reception@harbourfront-physio.example', reason: 'manual' })).error.code).toBe('23505');
+  });
+  it('mirrors the real tables: suppressions can only be lifted, never edited or deleted; the consent log is append-only', async () => {
+    expect((await backend.sb.from('suppressions').update({ address: 'x@y.example' }).eq('id', 'sup-1')).error).toBeTruthy();
+    expect((await backend.sb.from('suppressions').update({ lifted_at: new Date().toISOString(), lifted_note: 'ok' }).eq('id', 'sup-1')).error).toBeNull();
+    await backend.sb.from('suppressions').delete().eq('id', 'sup-2');
+    expect((await backend.sb.from('suppressions').select('id').eq('id', 'sup-2')).data).toHaveLength(1);
+    await backend.sb.from('consent_records').update({ basis: 'exempt' }).eq('id', 'con-1');
+    await backend.sb.from('consent_records').delete().eq('id', 'con-1');
+    expect((await backend.sb.from('consent_records').select('basis').eq('id', 'con-1').single()).data.basis).toBe('express');
+  });
+  it('the Hunter draft stage leaves out a lead whose contact is suppressed, and says so', async () => {
+    await backend.sb.from('suppressions').insert({ address: 'hello@riverbend-vet.example', reason: 'bounced' });
+    const lead = (id, contact, link) => ({ id, name: id + ' (sample)', contact, link });
+    const r = await call('/api/hunt', { stage: 'draft', brief: F.brief, leads: [lead('a', 'hello@riverbend-vet.example', 'https://riverbend-vet.example'), lead('b', 'https://k.example/contact', 'https://k.example')] });
+    expect(r.data.drafts.map((d) => d.id)).toEqual(['b']);
+    expect(r.data.skipped).toEqual([{ id: 'a', address: 'hello@riverbend-vet.example', reason: 'bounced' }]);
   });
 });

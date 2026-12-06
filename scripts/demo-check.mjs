@@ -60,9 +60,22 @@ try {
   await page.waitForSelector('#ai-email .emailbox textarea', { timeout: 15000 });
   const email = await page.inputValue('#ai-email .emailbox textarea');
   check('drawer renders the review summary and an outreach email from fixtures', /Maple Row Dental/.test(email) && !/\(sample\)/.test(email), email.slice(0, 120));
+  check('drawer shows the recorded consent basis for a lead with a consent record', /Express consent/.test(await page.textContent('#consent-sec')));
   await page.click('[data-action="close-drawer"]');
 
-  // an edit works in memory
+  // a suppressed lead: no draft, no send buttons
+  await page.click('[data-action="open-lead"][data-id="lead-4"]');
+  await page.waitForSelector('#ai-email .supbox', { timeout: 15000 });
+  check('a suppressed lead is not drafted to and shows do-not-contact', /Not drafted/.test(await page.textContent('#ai-email')) && await page.locator('#ai-email [data-action="send-gmail"]').count() === 0 && /Do not contact/.test(await page.textContent('#consent-sec')));
+  await page.screenshot({ path: '/tmp/demo-suppressed.png' });
+  await page.click('[data-action="close-drawer"]');
+
+  // the Compliance view
+  await page.click('#nav a[data-view="compliance"]');
+  await page.waitForSelector('#v-compliance .suprow');
+  const cv = await page.textContent('#v-compliance');
+  check('Compliance page lists the suppression list and consent log', /info@eastside-autocare\.example/.test(cv) && /@northwind-dental\.example/.test(cv) && /Express consent/.test(cv));
+  await page.screenshot({ path: '/tmp/demo-compliance.png' });
   await page.click('#nav a[data-view="crm"]');
 
   // Client Hunter: replay

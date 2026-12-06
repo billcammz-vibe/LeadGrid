@@ -6,6 +6,7 @@ import { geocodeAddress } from './server/geocode.js';
 import { generateEmailDraft } from './server/generateEmail.js';
 import { summarizeReviews } from './server/summarizeReviews.js';
 import { runAssistant } from './server/assistant.js';
+import { assertNotSuppressed, splitSuppressedLeads } from './server/suppression.js';
 import { auditSite } from './server/siteAudit.js';
 import { runHuntStage } from './server/hunter.js';
 import { requireAuth } from './server/requireAuth.js';
@@ -97,6 +98,7 @@ function backendApiPlugin() {
         }
         const body = await readJsonBody(req);
         try {
+          await assertNotSuppressed({ token: tokenOf(req), email: (body || {}).to, web: ((body || {}).lead || {}).web }); // user's suppression list, fails closed
           await rateLimit(user.id, { route: 'generate-email', capacity: 20, refillPerSec: 0.5 }); // Claude call, real money
           const draft = await createTracker({ token: tokenOf(req), route: 'generate-email' }).run(() => generateEmailDraft(body));
           res.end(JSON.stringify(draft));
@@ -178,8 +180,15 @@ function backendApiPlugin() {
         try {
           await rateLimit(user.id, { route: 'hunt', capacity: 120, refillPerSec: 1 }); // a hunt is ~50 calls across stages, some with web search
           const tracker = createTracker({ token: tokenOf(req), route: 'hunt', stage: String((body || {}).stage || ''), runId: String((body || {}).runId || '').slice(0, 64) || null });
-          const out = await tracker.run(() => runHuntStage(body));
-          res.end(JSON.stringify({ ...out, usage: tracker.totals }));
+          let stageBody = body || {};
+          let skipped;
+          if (stageBody.stage === 'draft') { // never draft to a suppressed contact (fails closed)
+            const split = await splitSuppressedLeads(tokenOf(req), stageBody.leads);
+            stageBody = { ...stageBody, leads: split.kept };
+            skipped = split.skipped;
+          }
+          const out = await tracker.run(() => runHuntStage(stageBody));
+          res.end(JSON.stringify({ ...out, ...(skipped ? { skipped } : {}), usage: tracker.totals }));
         } catch (err) {
           res.statusCode = err.status || 500;
           res.end(JSON.stringify({ error: err.message, usage: err.usage }));

@@ -2,7 +2,7 @@
 -- GENERATED FILE — DO NOT EDIT BY HAND.
 -- This is a snapshot of the database as it looks after every file in supabase/migrations/ has run
 -- (the migrations are the single source of truth). Regenerate it with:   npm run schema
--- It was built from: 20261206040000_configurable_settings.sql
+-- It was built from: 20261206050000_consent_suppression.sql
 --
 -- Fresh project, no CLI:  paste this whole file into the Supabase SQL editor and run it ONCE.
 -- Fresh project, CLI:     don't use this file — run `supabase db push` (it applies the migrations).
@@ -19,6 +19,27 @@ CREATE FUNCTION public.set_updated_at() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 begin new.updated_at = now(); return new; end;
+$$;
+
+--
+-- Name: suppressions_only_lift(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.suppressions_only_lift() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+begin
+  if new.id is distinct from old.id or new.owner_id is distinct from old.owner_id or new.lead_id is distinct from old.lead_id
+     or new.address is distinct from old.address or new.reason is distinct from old.reason
+     or new.source is distinct from old.source or new.note is distinct from old.note
+     or new.created_at is distinct from old.created_at then
+    raise exception 'a suppression cannot be edited; lift it and add a new one';
+  end if;
+  if old.lifted_at is not null and (new.lifted_at is distinct from old.lifted_at or new.lifted_note is distinct from old.lifted_note) then
+    raise exception 'this suppression was already lifted';
+  end if;
+  return new;
+end;
 $$;
 
 --
@@ -53,6 +74,27 @@ CREATE TABLE public.api_usage (
     web_searches integer DEFAULT 0 NOT NULL,
     estimated_cost numeric(12,6),
     created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+--
+-- Name: consent_records; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.consent_records (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    owner_id uuid DEFAULT auth.uid() NOT NULL,
+    lead_id text,
+    address text NOT NULL,
+    basis text NOT NULL,
+    source text DEFAULT ''::text NOT NULL,
+    note text DEFAULT ''::text NOT NULL,
+    obtained_on date DEFAULT CURRENT_DATE NOT NULL,
+    expires_on date,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT consent_records_address_check CHECK (((address = lower(address)) AND (address ~ '^[^@\s]+@[^@\s]+$'::text))),
+    CONSTRAINT consent_records_basis_check CHECK ((basis = ANY (ARRAY['express'::text, 'implied_published'::text, 'implied_relationship'::text, 'exempt'::text, 'other'::text]))),
+    CONSTRAINT consent_records_note_check CHECK ((length(note) <= 1000)),
+    CONSTRAINT consent_records_source_check CHECK ((length(source) <= 500))
 );
 
 --
@@ -173,6 +215,28 @@ CREATE TABLE public.reps (
 );
 
 --
+-- Name: suppressions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.suppressions (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    owner_id uuid DEFAULT auth.uid() NOT NULL,
+    lead_id text,
+    address text NOT NULL,
+    reason text NOT NULL,
+    source text DEFAULT ''::text NOT NULL,
+    note text DEFAULT ''::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    lifted_at timestamp with time zone,
+    lifted_note text DEFAULT ''::text NOT NULL,
+    CONSTRAINT suppressions_address_check CHECK (((address = lower(address)) AND ((address ~ '^[^@\s]+@[^@\s]+$'::text) OR (address ~ '^@[^@\s]+$'::text)))),
+    CONSTRAINT suppressions_lifted_note_check CHECK ((length(lifted_note) <= 1000)),
+    CONSTRAINT suppressions_note_check CHECK ((length(note) <= 1000)),
+    CONSTRAINT suppressions_reason_check CHECK ((reason = ANY (ARRAY['unsubscribed'::text, 'bounced'::text, 'complained'::text, 'asked_not_to_contact'::text, 'manual'::text]))),
+    CONSTRAINT suppressions_source_check CHECK ((length(source) <= 500))
+);
+
+--
 -- Name: workspace_settings; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -193,6 +257,13 @@ CREATE TABLE public.workspace_settings (
 
 ALTER TABLE ONLY public.api_usage
     ADD CONSTRAINT api_usage_pkey PRIMARY KEY (id);
+
+--
+-- Name: consent_records consent_records_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.consent_records
+    ADD CONSTRAINT consent_records_pkey PRIMARY KEY (id);
 
 --
 -- Name: events events_pkey; Type: CONSTRAINT; Schema: public; Owner: -
@@ -237,6 +308,13 @@ ALTER TABLE ONLY public.reps
     ADD CONSTRAINT reps_pkey PRIMARY KEY (id);
 
 --
+-- Name: suppressions suppressions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.suppressions
+    ADD CONSTRAINT suppressions_pkey PRIMARY KEY (id);
+
+--
 -- Name: workspace_settings workspace_settings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -254,6 +332,18 @@ CREATE INDEX api_usage_owner_created_idx ON public.api_usage USING btree (owner_
 --
 
 CREATE INDEX api_usage_run_idx ON public.api_usage USING btree (owner_id, run_id);
+
+--
+-- Name: consent_records_lead_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX consent_records_lead_idx ON public.consent_records USING btree (lead_id);
+
+--
+-- Name: consent_records_owner_addr_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX consent_records_owner_addr_idx ON public.consent_records USING btree (owner_id, address, created_at DESC);
 
 --
 -- Name: events_lead_id; Type: INDEX; Schema: public; Owner: -
@@ -310,10 +400,28 @@ CREATE UNIQUE INDEX leads_source_id_unique ON public.leads USING btree (owner_id
 CREATE INDEX reps_owner_id ON public.reps USING btree (owner_id);
 
 --
+-- Name: suppressions_active_uniq; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX suppressions_active_uniq ON public.suppressions USING btree (owner_id, address) WHERE (lifted_at IS NULL);
+
+--
+-- Name: suppressions_owner_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX suppressions_owner_idx ON public.suppressions USING btree (owner_id, created_at DESC);
+
+--
 -- Name: leads leads_set_updated_at; Type: TRIGGER; Schema: public; Owner: -
 --
 
 CREATE TRIGGER leads_set_updated_at BEFORE UPDATE ON public.leads FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+--
+-- Name: suppressions suppressions_only_lift; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER suppressions_only_lift BEFORE UPDATE ON public.suppressions FOR EACH ROW EXECUTE FUNCTION public.suppressions_only_lift();
 
 --
 -- Name: api_usage api_usage_owner_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
@@ -321,6 +429,20 @@ CREATE TRIGGER leads_set_updated_at BEFORE UPDATE ON public.leads FOR EACH ROW E
 
 ALTER TABLE ONLY public.api_usage
     ADD CONSTRAINT api_usage_owner_id_fkey FOREIGN KEY (owner_id) REFERENCES auth.users(id) ON DELETE CASCADE;
+
+--
+-- Name: consent_records consent_records_lead_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.consent_records
+    ADD CONSTRAINT consent_records_lead_id_fkey FOREIGN KEY (lead_id) REFERENCES public.leads(id) ON DELETE SET NULL;
+
+--
+-- Name: consent_records consent_records_owner_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.consent_records
+    ADD CONSTRAINT consent_records_owner_id_fkey FOREIGN KEY (owner_id) REFERENCES auth.users(id) ON DELETE CASCADE;
 
 --
 -- Name: events events_lead_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
@@ -393,6 +515,20 @@ ALTER TABLE ONLY public.reps
     ADD CONSTRAINT reps_owner_id_fkey FOREIGN KEY (owner_id) REFERENCES auth.users(id) ON DELETE CASCADE;
 
 --
+-- Name: suppressions suppressions_lead_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.suppressions
+    ADD CONSTRAINT suppressions_lead_id_fkey FOREIGN KEY (lead_id) REFERENCES public.leads(id) ON DELETE SET NULL;
+
+--
+-- Name: suppressions suppressions_owner_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.suppressions
+    ADD CONSTRAINT suppressions_owner_id_fkey FOREIGN KEY (owner_id) REFERENCES auth.users(id) ON DELETE CASCADE;
+
+--
 -- Name: workspace_settings workspace_settings_owner_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -428,6 +564,24 @@ CREATE POLICY api_usage_select_own ON public.api_usage FOR SELECT TO authenticat
 --
 
 CREATE POLICY api_usage_update_own ON public.api_usage FOR UPDATE TO authenticated USING ((owner_id = ( SELECT auth.uid() AS uid))) WITH CHECK ((owner_id = ( SELECT auth.uid() AS uid)));
+
+--
+-- Name: consent_records; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.consent_records ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: consent_records consent_records_insert_own; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY consent_records_insert_own ON public.consent_records FOR INSERT TO authenticated WITH CHECK ((owner_id = ( SELECT auth.uid() AS uid)));
+
+--
+-- Name: consent_records consent_records_select_own; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY consent_records_select_own ON public.consent_records FOR SELECT TO authenticated USING ((owner_id = ( SELECT auth.uid() AS uid)));
 
 --
 -- Name: events; Type: ROW SECURITY; Schema: public; Owner: -
@@ -636,6 +790,30 @@ CREATE POLICY reps_select_own ON public.reps FOR SELECT TO authenticated USING (
 --
 
 CREATE POLICY reps_update_own ON public.reps FOR UPDATE TO authenticated USING ((owner_id = ( SELECT auth.uid() AS uid))) WITH CHECK ((owner_id = ( SELECT auth.uid() AS uid)));
+
+--
+-- Name: suppressions; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.suppressions ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: suppressions suppressions_insert_own; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY suppressions_insert_own ON public.suppressions FOR INSERT TO authenticated WITH CHECK ((owner_id = ( SELECT auth.uid() AS uid)));
+
+--
+-- Name: suppressions suppressions_select_own; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY suppressions_select_own ON public.suppressions FOR SELECT TO authenticated USING ((owner_id = ( SELECT auth.uid() AS uid)));
+
+--
+-- Name: suppressions suppressions_update_own; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY suppressions_update_own ON public.suppressions FOR UPDATE TO authenticated USING ((owner_id = ( SELECT auth.uid() AS uid))) WITH CHECK ((owner_id = ( SELECT auth.uid() AS uid)));
 
 --
 -- Name: workspace_settings; Type: ROW SECURITY; Schema: public; Owner: -

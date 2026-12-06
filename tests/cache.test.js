@@ -297,6 +297,7 @@ describe('API handler: the 429 and its Retry-After header', () => {
     'server/cache.js': { rateLimit: limiter },
     'server/generateEmail.js': { generateEmailDraft: async () => ({ subject: 's', body: 'b' }) },
     'server/usage.js': { createTracker: () => ({ run: (fn) => fn() }), tokenOf: () => 't' },
+    'server/suppression.js': { assertNotSuppressed: async () => {} }, // covered in suppression.test.js
   });
   const call = async (limiter) => {
     const h = handlerWith(limiter);

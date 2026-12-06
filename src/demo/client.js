@@ -8,6 +8,7 @@
 import * as F from './fixtures.mjs';
 import { huntStage } from './hunt.js';
 import { demoFooter } from './footer.js';
+import { matchSuppression, dbSuppressionToClient, normAddress, isEmail, REASONS } from '../suppress.js';
 
 const clone = (v) => (v === undefined ? v : JSON.parse(JSON.stringify(v)));
 const sleep = (ms) => (ms > 0 ? new Promise((r) => setTimeout(r, ms)) : Promise.resolve());
@@ -20,7 +21,7 @@ export function seedDatabase() {
   return clone({
     reps: F.reps, leads: F.leads, events: F.events, lead_history: F.history,
     hunter_settings: [{ id: 'default', brief: F.brief }], workspace_settings: [],
-    hunts: F.hunts, api_usage: F.usage,
+    hunts: F.hunts, api_usage: F.usage, consent_records: F.consent, suppressions: F.suppressions,
   });
 }
 
@@ -71,12 +72,15 @@ function builder(db, name) {
       for (const p of [].concat(q.payload)) {
         // the real table has a unique index on leads.source_id
         if (name === 'leads' && p.source_id && t.some((r) => r.source_id === p.source_id)) return { data: null, error: { code: '23505', message: 'duplicate key value violates unique constraint' } };
+        if (name === 'suppressions' && t.some((r) => r.address === p.address && !r.lifted_at)) return { data: null, error: { code: '23505', message: 'duplicate key value violates unique constraint "suppressions_active_uniq"' } };
         const row = { id: newId(), created_at: new Date().toISOString(), owner_id: F.demoUser.id, ...clone(p) };
         t.push(row); added.push(row);
       }
       return q.returning ? shape(added) : { data: null, error: null };
     }
     if (q.op === 'update') {
+      if (name === 'suppressions' && Object.keys(q.payload).some((k) => !['lifted_at', 'lifted_note'].includes(k))) return { data: null, error: { message: 'a suppression cannot be edited; lift it and add a new one' } };
+      if (name === 'consent_records') return { data: [], error: null }; // append-only: no update policy
       const hit = t.filter(matches);
       hit.forEach((r) => Object.assign(r, clone(q.payload)));
       return q.returning ? shape(hit) : { data: null, error: null };
@@ -90,6 +94,7 @@ function builder(db, name) {
       return q.returning ? shape(out) : { data: null, error: null };
     }
     if (q.op === 'delete') {
+      if (name === 'suppressions' || name === 'consent_records') return { data: null, error: null }; // no delete policy
       const gone = t.filter(matches);
       db[name] = t.filter((r) => !gone.includes(r));
       return { data: q.returning ? clone(gone) : null, error: null };
@@ -172,7 +177,15 @@ export function createDemoFetch(db, { delay = 450 } = {}) {
     const latency = (n) => sleep(delay ? n : 0);
     if (path === '/api/hunt') {
       await latency(250 + (hashN(JSON.stringify(body.voter || body.scoutId || body.stage)) % 600));
-      try { return json(huntStage(body)); } catch (e) { return json({ error: e.message }, e.status || 500); }
+      try {
+        if (body.stage === 'draft') { // like the real route: leave out leads whose contact is on the suppression list
+          const list = db.suppressions.map(dbSuppressionToClient);
+          const kept = [], skipped = [];
+          (body.leads || []).forEach((l) => { const h = matchSuppression({ email: isEmail(normAddress(l.contact)) ? l.contact : '', web: l.link }, list); if (h) skipped.push({ id: l.id, address: h.address, reason: h.reason }); else kept.push(l); });
+          return json({ ...huntStage({ ...body, leads: kept }), skipped });
+        }
+        return json(huntStage(body));
+      } catch (e) { return json({ error: e.message }, e.status || 500); }
     }
     if (path === '/api/places-search') { await latency(700); return json({ places: F.api.places }); }
     if (path === '/api/site-audit') {
@@ -191,7 +204,12 @@ export function createDemoFetch(db, { delay = 450 } = {}) {
       const n = (body.reviews || []).length;
       return json(n ? { ...clone(F.api.summary), reviewsUsed: n, model: 'demo' } : { themes: [], summary: '', reviewsUsed: 0, model: 'demo' });
     }
-    if (path === '/api/generate-email') { await latency(900); return json(emailFor(body)); }
+    if (path === '/api/generate-email') {
+      await latency(900);
+      const hit = matchSuppression({ email: body.to, web: body.lead && body.lead.web }, db.suppressions.map(dbSuppressionToClient));
+      if (hit) return json({ error: `${hit.address} is on your suppression list (${(REASONS[hit.reason] || hit.reason).toLowerCase()}), so nothing was drafted.`, code: 'suppressed' }, 409);
+      return json(emailFor(body));
+    }
     if (path === '/api/assistant') {
       await latency(900);
       const msgs = body.messages || [];

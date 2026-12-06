@@ -12,6 +12,8 @@ import {updateBadges} from './router.js';
 import {usd} from './usage.js';
 import {delegate} from './actions.js';
 import {DEMO} from './demo/flag.js';
+import {suppressionForContact} from './compliance.js';
+import {REASONS} from './suppress.js';
 
 /* ---- brief (saved in Supabase, editable per hunt) ---- */
 const DEFAULT_BRIEF={
@@ -319,6 +321,7 @@ async function runDrafts(r,brief){
   try{
     const d=await callStage(r,'draft',{brief,leads:r.top.map(slim)});
     (d.drafts||[]).forEach(x=>{r.drafts[x.id]={message:x.message,words:x.words};});
+    r.suppressed=r.suppressed||{}; (d.skipped||[]).forEach(x=>{r.suppressed[x.id]={address:x.address,reason:x.reason};}); // the server left these out: contact is on the suppression list
   }catch(e){ if(e===CANCEL)throw e; r.draftError=e.message; }
 }
 export async function redraft(){
@@ -374,6 +377,7 @@ export function addHunterLead(i){
 }
 export function copyHunterMessage(i){
   const r=H.run, l=r&&r.top[i], d=l&&r.drafts[l.id]; if(!d)return;
+  const sup=suppressionForContact(l); if(sup){dbError(sup.address+' is on your suppression list — not copying a message.');return;}
   navigator.clipboard.writeText(d.message).then(()=>{const b=$('#hcopy-'+i);if(b){b.textContent='Copied ✓';setTimeout(()=>{if(b)b.textContent='Copy message';},1800);}})
     .catch(()=>dbError('Could not copy — select the text and copy it manually.'));
 }
@@ -455,18 +459,23 @@ function contactHtml(c){
   if(/^https?:\/\//i.test(v))return `<a href="${escAttr(safeHref(v))}" target="_blank" rel="noopener">${esc(host(v))} ${ic('ext','#4D9FFF',12)}</a>`;
   return esc(v);
 }
+function supNote(l,r){
+  const s=suppressionForContact(l)||((r.suppressed||{})[l.id]&&{address:r.suppressed[l.id].address,reason:r.suppressed[l.id].reason});
+  return s?` <span class="supchip">⛔ on your suppression list (${esc((REASONS[s.reason]||s.reason).toLowerCase())})</span>`:'';
+}
 function renderTop(r){
   const cards=r.top.map((l,i)=>{
+    const sup=suppressionForContact(l)||(r.suppressed||{})[l.id];
     const d=r.drafts[l.id], added=alreadyInCRM('h_'+hash(leadKey(l)));
     return `<div class="card hcard"><div class="hrank">${i+1}</div><div style="flex:1;min-width:0">
       <div style="display:flex;gap:10px;align-items:baseline;flex-wrap:wrap"><b style="font-family:var(--disp);font-size:16px">${esc(l.name)}</b><a href="${escAttr(safeHref(l.link))}" target="_blank" rel="noopener" style="font-size:12px">${esc(host(l.link))} ${ic('ext','#4D9FFF',12)}</a></div>
       <div class="hrow2"><span class="hk">Why they'll pay</span>${esc(l.need)}</div>
       <div class="hrow2"><span class="hk">Proof</span><ul class="hlist">${l.proof.map(p=>`<li><a href="${escAttr(safeHref(p.url))}" target="_blank" rel="noopener">${esc(host(p.url))}</a> — ${esc(p.shows)} <span style="color:var(--dim)">(${esc(p.date||'undated')})</span></li>`).join('')}</ul></div>
       <div class="hrow2"><span class="hk">Vote</span>${esc(l.points)} points · ${esc(l.yes)} of ${esc(l.of)} said yes${l.scores?` · judges: ${JUDGES.filter(j=>l.scores[j.id]!=null).map(j=>`${j.name} ${esc(l.scores[j.id])}`).join(', ')}`:''}</div>
-      <div class="hrow2"><span class="hk">Contact</span>${contactHtml(l.contact)}</div>
-      <div class="hrow2"><span class="hk">First message</span>${d?`<div class="hmsg">${esc(d.message)}</div><div style="color:var(--dim);font-size:11.5px;margin-top:4px">${esc(d.words)} words · draft only — you send it</div>`:`<span style="color:var(--dim)">${r.draftError?`Drafting failed (${esc(r.draftError)}) — <a style="cursor:pointer" data-action="redraft">retry</a>`:'No draft yet.'}</span>`}</div>
+      <div class="hrow2"><span class="hk">Contact</span>${contactHtml(l.contact)}${supNote(l,r)}</div>
+      <div class="hrow2"><span class="hk">First message</span>${d?`<div class="hmsg">${esc(d.message)}</div><div style="color:var(--dim);font-size:11.5px;margin-top:4px">${esc(d.words)} words · draft only — you send it</div>`:`<span style="color:var(--dim)">${r.draftError?`Drafting failed (${esc(r.draftError)}) — <a style="cursor:pointer" data-action="redraft">retry</a>`:(sup?'Not drafted — on your suppression list.':'No draft yet.')}</span>`}</div>
       <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">
-        ${d?`<button class="btn ghost" id="hcopy-${i}" data-action="copy-message" data-id="${i}">Copy message</button>`:''}
+        ${d&&!sup?`<button class="btn ghost" id="hcopy-${i}" data-action="copy-message" data-id="${i}">Copy message</button>`:''}
         ${added?'<span style="color:var(--won);font-size:12px;font-weight:600;align-self:center">✓ In CRM</span>':`<button class="btn" id="hadd-${i}" data-action="add-hunter-lead" data-id="${i}">${ic('plus','#fff')} Add to CRM</button>`}
       </div>
       ${d?`<div class="compnote">${esc(COMPLIANCE_NOTE)}</div>`:''}</div></div>`;
