@@ -5,10 +5,8 @@ import {$} from './helpers.js';
 import {ic} from './icons.js';
 import {state,LEADS,REPS,EVENTS,setCurrentUserName} from './state.js';
 import {sb} from './sb.js';
-import {setCrmView,setCrmFilter} from './state.js';
 import {loadAllData,reEnrich,setStage,deleteLead,saveLeadNotes,saveLeadNextAction,auditLeadSite,saveLeadValue,pickLeadPackage} from './data.js';
 import {go,render,updateBadges,renderRepFilter} from './router.js';
-import {renderCRM} from './crm.js';
 import {loadSettings,addPackage,removePackage,saveSettings,addSearchType,removeSearchType,resetSearchTypes} from './settings.js';
 import {renderCal} from './calendar.js';
 import {runFinder,addFromFinder,setFinderCat,setFinderGap,setFinderSort,renderAreaSuggest,pickArea,hideAreaSuggest} from './finder.js';
@@ -42,7 +40,6 @@ if(localStorage.getItem('lg_nav_collapsed')==='1')applyNavCollapsed(true);
 export function logout(){sb.auth.signOut();}
 Object.assign(window,{
   $,state,go,render,updateBadges,
-  setCrmView,setCrmFilter,renderCRM,
   openLead,closeDrawer,openConfirm,closeConfirm,doConfirm,askDeleteLead,setStage,deleteLead,
   saveLeadNotes,saveLeadNextAction,auditLeadSite,reEnrich,saveLeadValue,pickLeadPackage,
   addPackage,removePackage,saveSettings,addSearchType,removeSearchType,resetSearchTypes,
