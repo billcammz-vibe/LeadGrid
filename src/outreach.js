@@ -1,4 +1,4 @@
-// AI outreach layer. The "Why reach out" blurb is still a local template; the review summary and the
+// Outreach layer. "Why reach out" is built only from stored lead data; the review summary and the
 // outreach email come from Claude via /api/summarize-reviews and /api/generate-email (keys stay
 // server-side — see server/summarizeReviews.js, server/generateEmail.js). Drafts land in editable
 // fields; nothing sends automatically.
@@ -9,34 +9,38 @@ import {addHistory} from './history.js';
 import {ic} from './icons.js';
 import {hunterSender} from './hunter.js';
 
-let curLead=null, aiSeed=0, emailVariant=0;
+let curLead=null, emailVariant=0;
 export const setCurLead=v=>{curLead=v;};
-export const setAiSeed=v=>{aiSeed=v;};
-export {aiSeed};
 
-function ratingWord(r){return r>=4.6?'highly-rated':r>=4.2?'well-reviewed':r>=3.8?'solidly-rated':'up-and-coming';}
-function priorityWord(s){return s>=75?'top-priority':s>=58?'a strong':s>=45?'a moderate':'a lower-priority';}
-function genWhy(l,seed){
-  const cat=l.cat.toLowerCase();
-  const open=seed%2
-    ? `${l.name} is ${ratingWord(l.rating)==='up-and-coming'?'an':'a'} ${ratingWord(l.rating)} ${cat} in ${l.city} — ${l.rating}★ across ${l.reviewCount} Google reviews.`
-    : `With ${l.reviewCount} reviews at ${l.rating}★, ${l.name} is one of the more established ${cat}s in ${l.city}.`;
-  const un=(l.gaps||[]).find(g=>g.type==='unanswered');
-  const nComp=(l.reviews||[]).filter(r=>r&&r.complaint).length;
-  const gap=un
-    ? `${nComp} of the Google reviews we can see say customers got no reply, nobody answered, or they couldn't book. With ${l.reviewCount} reviews they clearly have demand — enquiries they already attract are slipping away, which fast replies and easy online booking would win back.`
-    : l.website
-    ? `They already have a website, but there are quick wins in turning Google traffic into booked customers — follow-up automation and review generation especially.`
-    : `Critically, they have no website. Customers finding them on Google have no way to book or learn more, so they're leaking business to competitors who show up polished — exactly the gap you close.`;
-  const fit=`At a sales score of ${l.score}, this is ${priorityWord(l.score)} target${l.hot?', and it’s already flagged hot':''}.`;
-  const now=l.stage==='new'?'No one has reached out yet, so you’d be first in the door.':`They’re currently at the ${stageOf(l.stage).name.toLowerCase()} stage — keep the momentum going.`;
-  return `${open} ${gap} ${fit} ${now}`;
+// "Why reach out": a plain statement of what is actually recorded on this lead — nothing inferred,
+// nothing about what the business is "losing", and no wording variants dressed up as AI. Every
+// sentence is built from a stored field; when a field is missing the sentence is simply absent.
+export function whyReachOut(l){
+  const out=[];
+  const where=[l.cat,l.city].filter(Boolean).join(', ');
+  const rated=+l.rating>0&&+l.reviewCount>0;
+  out.push(`${l.name}${where?' ('+where+')':''}${rated?` has ${l.rating}★ from ${l.reviewCount} Google review${+l.reviewCount===1?'':'s'}`:' has no Google rating yet'}.`);
+  const revs=(l.reviews||[]).filter(r=>r&&String(r.text||'').trim());
+  const comp=revs.filter(r=>r.complaint);
+  if(comp.length){
+    const themes=[...new Set(comp.map(r=>r.theme).filter(Boolean))].map(t=>'“'+t+'”');
+    out.push(`${comp.length} of the ${revs.length} saved review${revs.length===1?'':'s'} match${comp.length===1?'es':''} a no-reply / can’t-book phrase (${themes.join(', ')}) — keyword match, read them below.`);
+  }
+  if(!l.website)out.push('No website is linked on their Google profile.');
+  else{
+    const a=l.siteAudit;
+    if(a&&!a.error)out.push(a.issues&&a.issues.length?`Site check found: ${a.issues.join(', ')}.`:'Site check found no issues.');
+    else out.push('Has a website (not checked yet).');
+  }
+  out.push(`Sales score ${l.score}${l.hot?', flagged hot':''}.`);
+  out.push(l.stage==='new'?'No outreach logged yet.':`Currently at the ${stageOf(l.stage).name.toLowerCase()} stage.`);
+  return out.join(' ');
 }
-export function genAI(l,seed){return {why:genWhy(l,seed)};}
 
 export function aiScaffold(){return `
-  <div class="dsec"><div class="aihead"><div class="st">Why reach out <span class="aibadge">${ic('spark','#fff',10)} AI</span></div><button class="ai-regen" onclick="regenAI()">${ic('spark','#4D9FFF',13)} Regenerate</button></div>
-    <div id="ai-why" class="aitext"></div></div>
+  <div class="dsec"><div class="st">Why reach out</div>
+    <div id="ai-why" class="aitext"></div>
+    <div class="enrichnote">From the data saved on this lead — nothing is inferred.</div></div>
   <div class="dsec"><div class="st">What their reviews say <span class="aibadge">${ic('spark','#fff',10)} Claude</span></div>
     <div id="ai-review"></div></div>
   <div class="dsec"><div class="aihead"><div class="st">Outreach email <span class="aibadge">${ic('spark','#fff',10)} Claude</span></div><button class="ai-regen" onclick="regenEmail()">${ic('spark','#4D9FFF',13)} Regenerate</button></div>
@@ -106,9 +110,8 @@ async function loadReviewSummary(l,force){
 export function refreshReviewSummary(){const l=leadById(curLead);if(l)loadReviewSummary(l,true);}
 function skel(n){return '<div class="ai-skel">'+Array.from({length:n}).map(()=>'<span></span>').join('')+'</div>';}
 
-export function renderAI(l,seed){
-  const a=genAI(l,seed);
-  const why=$('#ai-why'); if(why)why.textContent=a.why;
+export function renderAI(l){
+  const why=$('#ai-why'); if(why)why.textContent=whyReachOut(l);
   loadReviewSummary(l,false);
   emailVariant=0;
   loadEmail(l);
@@ -156,11 +159,6 @@ function renderEmailBox(l,subject,body,angle,model,error){
     </div>`;
 }
 
-export function regenAI(){
-  const el=$('#ai-why'); if(el)el.innerHTML=skel(3);
-  const l=leadById(curLead); aiSeed=(aiSeed+1)%2;
-  setTimeout(()=>{const why=$('#ai-why'); if(why)why.textContent=genAI(l,aiSeed).why;},500);
-}
 export function regenEmail(){ emailVariant++; loadEmail(leadById(curLead)); }
 
 function emailFields(){const l=leadById(curLead);return {to:l.email||'',su:($('#ai-subj')||{}).value||'',body:($('#ai-body')||{}).value||''};}

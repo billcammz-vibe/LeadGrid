@@ -25,14 +25,17 @@ const GAP_SEV = { unanswered: 0.60, no_website: 0.70, odd_status: 0.60, weak_sit
 // enumerating them here, since which combination of speed/mobile/HTTPS/booking varies per lead.
 const ANGLES = {
   no_website:
-    'Primary gap: NO WEBSITE. Lead with — people find them on Google but have no way to book, ' +
-    'check hours, or judge them beyond the listing, so some go to a competitor who looks more ' +
-    'polished. Ask: offer a free one-page mockup so they can see it, no obligation.',
+    'Primary gap: NO WEBSITE LINKED. Lead with the plain fact that no website is linked on their ' +
+    'Google profile, and that a simple booking-ready site would give people somewhere to book and ' +
+    'check details. State only that — do not claim customers are leaving, being lost, or going to ' +
+    'competitors, and do not say they have no way to book (they may take bookings by phone or ' +
+    'social media). Ask: offer a free one-page mockup so they can see it, no obligation.',
   weak_site:
     'Primary gap: WEAK WEBSITE. They already have a site, so lead with that — then mention only ' +
     'the specific issues listed under "Website issues found" below (do not invent or assume any ' +
-    'issue not listed). Frame it as visitors bouncing before they book because of that, not as a ' +
-    'criticism of the business itself. Ask: offer a free assessment or mockup of the fix.',
+    'issue not listed). Frame it as something that can put visitors off, not as a criticism of the ' +
+    'business itself, and do not claim any customers have actually been lost. Ask: offer a free ' +
+    'assessment or mockup of the fix.',
   few_reviews:
     'Primary gap: FEW REVIEWS despite a good rating. Lead with — the rating is strong but too few ' +
     'people see it to build trust; a simple site plus a review-ask flow turns Google traffic into ' +
@@ -49,7 +52,7 @@ const ANGLES = {
     'Primary gap: CUSTOMERS CAN\'T GET THROUGH. Some of their public Google reviews (summarised under ' +
     '"What reviewers say" below) say people got no reply, nobody answered, or they could not book. Lead ' +
     'with that — tactfully, as an opportunity and never as criticism: the review count shows they have ' +
-    'real demand, and some of it slips away because enquiries go unanswered. Paraphrase the issue in ' +
+    'real demand, and those reviews suggest some enquiries go unanswered. Paraphrase the issue in ' +
     'your own words; never quote a reviewer verbatim or name them. Offer instant replies and easy ' +
     'booking (follow-up automation plus online booking). Make the single ask.',
   hunter:
