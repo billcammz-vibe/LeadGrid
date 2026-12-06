@@ -20,11 +20,11 @@
     </div>
     <div class="s">Sign in to continue</div>
     <div class="flbl">Email</div>
-    <input id="loginEmail" type="email" autocomplete="username" onkeydown="if(event.key==='Enter')$('#loginPassword').focus()">
+    <input id="loginEmail" type="email" autocomplete="username" data-on-keydown="login-email-enter">
     <div class="flbl">Password</div>
-    <input id="loginPassword" type="password" autocomplete="current-password" onkeydown="if(event.key==='Enter')doLogin()">
+    <input id="loginPassword" type="password" autocomplete="current-password" data-on-keydown="login-password-enter">
     <div class="loginerr" id="loginError" style="display:none"></div>
-    <button class="btn" id="loginBtn" style="width:100%;justify-content:center" onclick="doLogin()">Sign in</button>
+    <button class="btn" id="loginBtn" style="width:100%;justify-content:center" data-action="login">Sign in</button>
   </div>
 </div>
 
@@ -47,23 +47,23 @@
     </nav>
     <div class="navlabel">Intelligence</div>
     <nav class="nav">
-      <a onclick="openAI()"><i data-ic="spark"></i><span>AI Assistant</span></a>
+      <a data-action="open-ai"><i data-ic="spark"></i><span>AI Assistant</span></a>
     </nav>
     <div class="sidefoot">
       <div class="av" id="sfAvatar">·</div>
       <div style="min-width:0;flex:1"><b id="sfName" style="font-size:13px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"></b><small id="sfEmail" style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"></small></div>
-      <button class="rowdel" title="Log out" onclick="logout()" style="width:auto;padding:0 6px;font-size:11px;font-weight:600">Log out</button>
+      <button class="rowdel" title="Log out" data-action="logout" style="width:auto;padding:0 6px;font-size:11px;font-weight:600">Log out</button>
     </div>
   </aside>
 
   <!-- TOPBAR -->
   <header class="topbar">
-    <button class="topbtn navtoggle" id="navtoggle" title="Collapse sidebar" onclick="toggleNav()"><i data-ic="menu"></i></button>
+    <button class="topbtn navtoggle" id="navtoggle" title="Collapse sidebar" data-action="toggle-nav"><i data-ic="menu"></i></button>
     <h1 id="crumb">Dashboard</h1>
     <div class="search"><i data-ic="search"></i><input id="globalsearch" placeholder="Search businesses, contacts, areas…"></div>
     <div class="repswitch"><i data-ic="badge"></i><select id="repfilter"><option value="all">All reps</option></select></div>
-    <button class="topbtn" onclick="openAI()"><i data-ic="spark"></i></button>
-    <button class="topbtn topbar-logout" title="Log out" onclick="logout()"><i data-ic="logout"></i></button>
+    <button class="topbtn" data-action="open-ai"><i data-ic="spark"></i></button>
+    <button class="topbtn topbar-logout" title="Log out" data-action="logout"><i data-ic="logout"></i></button>
   </header>
 
   <!-- MAIN -->
@@ -79,14 +79,14 @@
 </div>
 
 <!-- DRAWER -->
-<div class="drawer-wrap" id="drawer"><div class="scrim" onclick="closeDrawer()"></div><div class="drawer" id="drawerbody"></div></div>
+<div class="drawer-wrap" id="drawer"><div class="scrim" data-action="close-drawer"></div><div class="drawer" id="drawerbody"></div></div>
 
 <!-- CONFIRM -->
-<div class="confirm-wrap" id="confirmModal"><div class="scrim" onclick="closeConfirm()"></div>
+<div class="confirm-wrap" id="confirmModal"><div class="scrim" data-action="close-confirm"></div>
   <div class="confirm-box">
     <div class="confirm-icon"><i data-ic="trash" data-c="#EF4444" data-s="22"></i></div>
     <div class="confirm-msg" id="confirmMsg"></div>
-    <div class="confirm-acts"><button class="btn ghost" onclick="closeConfirm()">Cancel</button><button class="btn danger" onclick="doConfirm()" id="confirmYes">Delete</button></div>
+    <div class="confirm-acts"><button class="btn ghost" data-action="close-confirm">Cancel</button><button class="btn danger" data-action="do-confirm" id="confirmYes">Delete</button></div>
   </div>
 </div>
 
@@ -116,7 +116,7 @@
   <div class="confirm-box" style="text-align:left;max-width:360px">
     <div style="font-weight:600;font-size:16px;margin-bottom:16px">New meeting</div>
     <div class="flbl">Lead</div>
-    <select id="meetLead" data-action="meet-lead-change" style="width:100%;background:var(--ink);border:1px solid var(--line);border-radius:9px;padding:10px 12px;color:var(--text);margin-bottom:12px"></select>
+    <select id="meetLead" data-on-change="meet-lead-change" style="width:100%;background:var(--ink);border:1px solid var(--line);border-radius:9px;padding:10px 12px;color:var(--text);margin-bottom:12px"></select>
     <div class="flbl">Rep</div>
     <select id="meetRep" style="width:100%;background:var(--ink);border:1px solid var(--line);border-radius:9px;padding:10px 12px;color:var(--text);margin-bottom:12px"></select>
     <div class="flbl">Type</div>
@@ -136,16 +136,16 @@
 </div>
 
 <!-- AI -->
-<button class="ai-fab" id="aifab" onclick="openAI()"><i data-ic="spark" data-c="#fff" data-s="22"></i></button>
+<button class="ai-fab" id="aifab" data-action="open-ai"><i data-ic="spark" data-c="#fff" data-s="22"></i></button>
 <div class="ai-panel" id="aipanel">
   <div class="ai-head">
     <div class="aicon"><i data-ic="spark" data-c="#fff" data-s="18"></i></div>
     <div><b>Grid Assistant</b><small>Reading your pipeline</small></div>
-    <button class="x" onclick="closeAI()"><i data-ic="x"></i></button>
+    <button class="x" data-action="close-ai"><i data-ic="x"></i></button>
   </div>
   <div class="ai-body" id="aibody"></div>
   <div class="ai-sugg" id="aisugg"></div>
-  <div class="ai-input"><input id="aiinput" placeholder="Ask about your pipeline…" onkeydown="if(event.key==='Enter')aiSend()"><button onclick="aiSend()"><i data-ic="send" data-c="#fff" data-s="18"></i></button></div>
+  <div class="ai-input"><input id="aiinput" placeholder="Ask about your pipeline…" data-on-keydown="ai-enter"><button data-action="ai-send"><i data-ic="send" data-c="#fff" data-s="18"></i></button></div>
 </div>
 
 <script type="module" src="/src/main.js"></script>

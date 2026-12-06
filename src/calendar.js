@@ -98,4 +98,4 @@ delegate($('#meetingModal'),{
   'close-meeting':()=>closeMeetingModal(),
   'save-meeting':()=>saveMeetingModal(),
 });
-delegate($('#meetingModal'),{'meet-lead-change':()=>onMeetLeadChange()},'change');
+delegate($('#meetingModal'),{'meet-lead-change':()=>onMeetLeadChange()},'change','on-change');

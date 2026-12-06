@@ -5,6 +5,8 @@ import {probOf} from './settings.js';
 import {recentHistory,HISTORY_KINDS} from './history.js';
 import {ic} from './icons.js';
 import {spendPanelHtml,paintSpend} from './usage.js';
+import {delegate} from './actions.js';
+import {go} from './router.js';
 
 export function renderDash(){
   const ls=visibleLeads();
@@ -31,16 +33,16 @@ export function renderDash(){
 
   $('#v-dashboard').innerHTML=`
     <div class="viewhead"><div><div class="t">Good morning, ${esc(cap(currentUserName))}</div><div class="s">${open.length} open leads · ${money(pipeVal)} across ${openValued.length} valued${openUnvalued?` · ${openUnvalued} unvalued`:''}</div></div>
-    <button class="btn" onclick="go('finder')">${ic('plus','#fff')} Find new leads</button></div>
+    <button class="btn" data-action="go" data-id="finder">${ic('plus','#fff')} Find new leads</button></div>
     <div class="kpis">
       <div class="kpi"><div class="lab">Open pipeline (valued)</div><div class="val">${money(pipeVal)}</div><div class="delta">${openUnvalued?`${openUnvalued} unvalued lead${openUnvalued===1?'':'s'} not counted`:'all open leads valued'}</div></div>
-      <div class="kpi"><div class="lab">Weighted pipeline</div><div class="val">${money(Math.round(weighted))}</div><div class="delta">${PROB_STAGES.map(s=>probOf(s)*100).map(p=>Math.round(p)+'%').join(' / ')} · <a class="tlink" onclick="go('settings')" style="cursor:pointer">set odds</a></div></div>
+      <div class="kpi"><div class="lab">Weighted pipeline</div><div class="val">${money(Math.round(weighted))}</div><div class="delta">${PROB_STAGES.map(s=>probOf(s)*100).map(p=>Math.round(p)+'%').join(' / ')} · <a class="tlink" data-action="go" data-id="settings" style="cursor:pointer">set odds</a></div></div>
       <div class="kpi"><div class="lab">Won (all time)</div><div class="val">${money(wonVal)} <small>/ ${won.length} deal${won.length===1?'':'s'}</small></div>${wonUnvalued?`<div class="delta">${wonUnvalued} won deal${wonUnvalued===1?'':'s'} unvalued</div>`:''}</div>
       <div class="kpi"><div class="lab">Win rate</div><div class="val">${conv}%</div><div class="delta ${conv>=50?'up':'down'}">${conv>=50?'▲ healthy':'▼ needs work'}</div></div>
       <div class="kpi"><div class="lab">Unanswered-complaint leads</div><div class="val">${noWww}</div><div class="delta up">high-intent</div></div>
     </div>
     <div class="grid2">
-      <div class="card"><h3>Pipeline by stage <span class="link" onclick="go('crm')">Open CRM →</span></h3>
+      <div class="card"><h3>Pipeline by stage <span class="link" data-action="go" data-id="crm">Open CRM →</span></h3>
         <div class="funnel">${counts.map(c=>`<div class="fstage"><span class="nm">${c.s.name}</span><div class="bar"><div class="fill" style="width:${c.n/maxc*100}%;background:${c.s.color}"></div></div><span class="n">${c.n}</span></div>`).join('')}</div>
       </div>
       <div class="card"><h3>Recent activity</h3>
@@ -50,3 +52,5 @@ export function renderDash(){
     ${spendPanelHtml()}`;
   paintSpend();
 }
+
+delegate($('#v-dashboard'),{'go':({id})=>go(id)});

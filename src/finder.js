@@ -2,12 +2,13 @@
 // that have a phone number, plenty of reviews, and a review complaining nobody replied / answered /
 // let them book — then adds them to the CRM. Also owns the low-level searchPlaces() and auditWebsite()
 // proxy calls.
-import {$,esc,escAttr,jsArg,scorePill,placeToBusiness,gapChips,MIN_REVIEWS} from './helpers.js';
+import {$,esc,escAttr,scorePill,placeToBusiness,gapChips,MIN_REVIEWS} from './helpers.js';
 import {ic} from './icons.js';
 import {SETTINGS,GAP_TYPES,addedProspects,state,setLivePool,LEADS} from './state.js';
 import {apiFetch,dbError} from './sb.js';
 import {pickRepForNewLead,alreadyInCRM,saveNewLead} from './data.js';
 import {updateBadges} from './router.js';
+import {delegate} from './actions.js';
 
 /* ---- area autosuggest ---- */
 // Custom-rendered area suggestions — a native <datalist> popup gets clipped by this app's
@@ -18,7 +19,7 @@ export function renderAreaSuggest(showAll){
   const q=showAll?'':input.value.trim().toLowerCase();
   const matches=SETTINGS.areas.filter(a=>!q||a.toLowerCase().includes(q));
   if(!matches.length){el.classList.remove('open');el.innerHTML='';return;}
-  el.innerHTML=matches.map(a=>`<button type="button" onmousedown="event.preventDefault();pickArea(${jsArg(a)})">${esc(a)}</button>`).join('');
+  el.innerHTML=matches.map(a=>`<button type="button" data-on-mousedown="pick-area" data-id="${escAttr(a)}">${esc(a)}</button>`).join('');
   el.classList.add('open');
 }
 export function pickArea(a){ $('#farea').value=a; hideAreaSuggest(); }
@@ -36,12 +37,12 @@ export function renderFinder(){
       <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
         <div style="flex:1;min-width:220px" class="area-suggest-wrap"><div class="flbl">Area</div>
           <input id="farea" autocomplete="off" value="Mississauga, ON" style="width:100%;background:var(--ink);border:1px solid var(--line);border-radius:9px;padding:10px 12px;color:var(--text)"
-            oninput="renderAreaSuggest()" onfocus="renderAreaSuggest(true)" onblur="setTimeout(hideAreaSuggest,150)">
+            data-on-input="area-input" data-on-focusin="area-focus" data-on-focusout="area-blur">
           <div id="areaSuggest" class="area-suggest"></div></div>
         <div style="flex:1;min-width:200px"><div class="flbl">Business type <span style="color:var(--dim)">(optional)</span></div>
           <input id="ftype" autocomplete="off" placeholder="Any — or e.g. car rental, florist" style="width:100%;background:var(--ink);border:1px solid var(--line);border-radius:9px;padding:10px 12px;color:var(--text)"
-            onkeydown="if(event.key==='Enter')runFinder()"></div>
-        <button class="btn" id="findbtn" onclick="runFinder()">${ic('search','#fff')} Find leads</button>
+            data-on-keydown="type-enter"></div>
+        <button class="btn" id="findbtn" data-action="run-finder">${ic('search','#fff')} Find leads</button>
       </div>
     </div>
     <div id="finderresults"><div class="empty">${ic('search','#5C6E8A',40)}<div>Enter an area and run a search.</div><div style="font-size:12px;margin-top:4px">Searches ${SETTINGS.searchTypes.length} common types of business — or just the one you type — and keeps only ones with a phone number, ${MIN_REVIEWS}+ reviews, and a review that complains customers got no reply, no answer, or couldn't book — scored by how many complaints × how much demand. Google shows at most 5 reviews per business, so some qualifying businesses will be missed.</div></div></div>`;
@@ -127,23 +128,23 @@ function renderFinderResults(res,area){
   if(state.finderCat)rows=rows.filter(p=>p.cat===state.finderCat);
   if(state.finderGap)rows=rows.filter(p=>p.gaps.some(g=>g.type===state.finderGap));
   rows.sort((a,b)=>sort==='rating'?(b.rating||0)-(a.rating||0):sort==='reviews'?(b.reviewCount||0)-(a.reviewCount||0):b.score-a.score);
-  const chip=(on,label,count,fn)=>`<button class="chip ${on?'on':''}" onclick="${fn}">${label} <span style="opacity:.6">${count}</span></button>`;
+  const chip=(on,label,count,action,id)=>`<button class="chip ${on?'on':''}" data-action="${action}" data-id="${escAttr(id)}">${label} <span style="opacity:.6">${count}</span></button>`;
   out.innerHTML=`<div style="margin:6px 2px 12px;color:var(--muted);font-size:13px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">${res.length} flagged of ${scanned} scanned in ${esc(area||'your area')} <span class="pill" style="background:#22C55E1a;color:#22C55E"><span class="d" style="background:#22C55E"></span>live · Google Places</span></div>
-    ${cats.length>1?`<div class="filterrow" style="margin-bottom:8px">${chip(!state.finderCat,'All types',res.length,"setFinderCat('')")}${cats.map(c=>chip(c===state.finderCat,esc(c),res.filter(p=>p.cat===c).length,`setFinderCat(${jsArg(c)})`)).join('')}</div>`:''}
+    ${cats.length>1?`<div class="filterrow" style="margin-bottom:8px">${chip(!state.finderCat,'All types',res.length,"finder-cat",'')}${cats.map(c=>chip(c===state.finderCat,esc(c),res.filter(p=>p.cat===c).length,"finder-cat",c)).join('')}</div>`:''}
     <div class="filterrow" style="margin-bottom:12px;display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-      ${chip(!state.finderGap,'Any gap',res.length,"setFinderGap('')")}${GAP_TYPES.filter(g=>gapCount(g.type)).map(g=>chip(g.type===state.finderGap,g.label,gapCount(g.type),`setFinderGap('${g.type}')`)).join('')}
+      ${chip(!state.finderGap,'Any gap',res.length,"finder-gap",'')}${GAP_TYPES.filter(g=>gapCount(g.type)).map(g=>chip(g.type===state.finderGap,g.label,gapCount(g.type),"finder-gap",g.type)).join('')}
       <span style="flex:1"></span>
       <span style="font-size:12px;color:var(--dim)">Sort</span>
-      <div class="seg">${[['score','Score'],['rating','Rating'],['reviews','Reviews']].map(([k,l])=>`<button class="${sort===k?'on':''}" onclick="setFinderSort('${k}')">${l}</button>`).join('')}</div>
+      <div class="seg">${[['score','Score'],['rating','Rating'],['reviews','Reviews']].map(([k,l])=>`<button class="${sort===k?'on':''}" data-action="finder-sort" data-id="${k}">${l}</button>`).join('')}</div>
     </div>
     <div class="tblwrap"><table class="tbl"><thead><tr><th>Business</th><th>Category</th><th>Phone</th><th>Rating</th><th>What reviewers say</th><th>Score</th><th></th></tr></thead><tbody>
     ${rows.map(p=>{const i=res.indexOf(p);return `<tr><td><div class="biz"><b>${esc(p.name)}</b><small>${esc(p.city||'')} · ${esc(p.phone||'no phone')}</small></div></td>
       <td class="nowrap" style="font-size:12px;color:var(--muted)">${esc(p.cat)}</td>
-      <td class="nowrap mono" style="font-size:12px"><a href="tel:${esc(p.phone).replace(/[^+\d]/g,'')}" onclick="event.stopPropagation()">${esc(p.phone)}</a></td>
+      <td class="nowrap mono" style="font-size:12px"><a href="tel:${esc(p.phone).replace(/[^+\d]/g,'')}">${esc(p.phone)}</a></td>
       <td class="mono nowrap">★ ${esc(p.rating||'—')} · ${esc(p.reviewCount||0)}</td>
       <td>${gapChips(p)}${(p.reviews||[]).filter(r=>r.complaint).slice(0,2).map(r=>`<div class="fquote" title="${escAttr((r.author||'')+' · '+(r.time||''))}">“${esc(r.text.length>150?r.text.slice(0,149)+'…':r.text)}” <span>${'★'.repeat(Math.max(0,Math.min(5,Math.round(+r.rating||0))))}</span></div>`).join('')}</td>
       <td>${scorePill(p.score)}</td>
-      <td><button class="btn ghost" id="add-${i}" onclick="addFromFinder(${i})" style="padding:6px 12px">${ic('plus')} Add</button></td></tr>`;}).join('')}
+      <td><button class="btn ghost" id="add-${i}" data-action="add-finder" data-id="${i}" style="padding:6px 12px">${ic('plus')} Add</button></td></tr>`;}).join('')}
     </tbody></table></div>`;
 }
 export function addFromFinder(i){
@@ -159,3 +160,17 @@ export function addFromFinder(i){
   updateBadges();
   saveNewLead(nl,p.id);
 }
+
+// Listeners on the view (it survives re-renders): clicks, plus the area box's input/focus/blur/keys.
+delegate($('#v-finder'),{
+  'run-finder':()=>runFinder(),
+  'finder-cat':({id})=>setFinderCat(id),
+  'finder-gap':({id})=>setFinderGap(id),
+  'finder-sort':({id})=>setFinderSort(id),
+  'add-finder':({id})=>addFromFinder(Number(id)),
+});
+delegate($('#v-finder'),{'pick-area':({id,event})=>{event.preventDefault();pickArea(id);}},'mousedown','on-mousedown'); // keep focus in the box so blur doesn't hide the list first
+delegate($('#v-finder'),{'area-input':()=>renderAreaSuggest()},'input','on-input');
+delegate($('#v-finder'),{'area-focus':()=>renderAreaSuggest(true)},'focusin','on-focusin');
+delegate($('#v-finder'),{'area-blur':()=>setTimeout(hideAreaSuggest,150)},'focusout','on-focusout');
+delegate($('#v-finder'),{'type-enter':({event})=>{if(event.key==='Enter')runFinder();}},'keydown','on-keydown');

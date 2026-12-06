@@ -2,10 +2,10 @@
 //
 // ESCAPING RULE: anything that came from Google, Tavily, Claude or the database (business names,
 // cities, categories, reviews, notes, URLs, ids — even numbers read back from JSON columns) goes
-// through esc() before it reaches innerHTML, through escAttr() inside an HTML attribute, and
-// through jsArg() inside an inline on*="..." handler (escAttr alone is NOT enough there: the
-// browser decodes the attribute before running it as JS, so an escaped quote comes back as a real
-// quote). URLs also go through safeHref(), colours through safeColor(). Only static strings
+// through esc() before it reaches innerHTML and through escAttr() inside an HTML attribute. There are
+// no inline on*="..." handlers (events are delegated — see actions.js), so an id is never placed in
+// JavaScript source: it goes in a data-id="..." attribute and is read back as plain text. URLs also
+// go through safeHref(), colours through safeColor(). Only static strings
 // written in this repo may be interpolated raw.
 import {ic} from './icons.js';
 import {stageOf,LEADS,REPS,POOL,livePool,state,gapOf,SETTINGS} from './state.js';
@@ -18,9 +18,6 @@ export const isValued=l=>l&&l.value!=null&&l.value!==''&&Number.isFinite(Number(
 export const cap=s=>s?s[0].toUpperCase()+s.slice(1):s;
 export const esc=s=>(''+(s??'')).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/'/g,'&#39;');
 export const escAttr=s=>esc(s).replace(/"/g,'&quot;');
-// A value as a JS string literal for an inline handler: onclick="openLead(${jsArg(id)})".
-// JSON.stringify makes it a safe JS string; escAttr then makes that safe inside the HTML attribute.
-export const jsArg=s=>escAttr(JSON.stringify(String(s??'')));
 // Only http(s) URLs may become an href/src (blocks javascript:, data:, etc.). '' when unsafe.
 export const safeHref=u=>/^https?:\/\//i.test(String(u||''))?String(u):'';
 // Only a plain #hex colour may be placed in a style="" attribute; anything else falls back to grey.
@@ -115,9 +112,9 @@ export function gapChips(b){
 }
 export function scorePill(s){s=Math.max(0,Math.min(100,Math.round(Number(s)||0)));const c=scoreColor(s);return `<span class="scorepill"><span class="sbar"><i style="width:${s}%;background:${c}"></i></span><b style="color:${c}">${s}</b></span>`;}
 export function socialIcons(b){const so=b.socials||{},it=[];
-  if(so.instagram)it.push(`<a class="sic" href="${escAttr('https://instagram.com/'+encodeURIComponent(String(so.instagram).replace('@','')))}" target="_blank" rel="noopener" title="Instagram${so.instagramSource==='search'?' (found via search — unverified)':''}" onclick="event.stopPropagation()">${ic('instagram',so.instagramSource==='search'?'#8B6FB8':'#C084FC',15)}</a>`);
-  if(so.facebook)it.push(`<a class="sic" href="${escAttr('https://facebook.com/'+String(so.facebook).replace(/^\/+/,''))}" target="_blank" rel="noopener" title="Facebook${so.facebookSource==='search'?' (found via search — unverified)':''}" onclick="event.stopPropagation()">${ic('facebook',so.facebookSource==='search'?'#3D6690':'#4D9FFF',15)}</a>`);
-  if(so.google)it.push(`<a class="sic" href="${escAttr('https://maps.google.com/?q='+encodeURIComponent(b.name))}" target="_blank" rel="noopener" title="Google" onclick="event.stopPropagation()">${ic('globe','#8DA0BC',15)}</a>`);
+  if(so.instagram)it.push(`<a class="sic" href="${escAttr('https://instagram.com/'+encodeURIComponent(String(so.instagram).replace('@','')))}" target="_blank" rel="noopener" title="Instagram${so.instagramSource==='search'?' (found via search — unverified)':''}">${ic('instagram',so.instagramSource==='search'?'#8B6FB8':'#C084FC',15)}</a>`);
+  if(so.facebook)it.push(`<a class="sic" href="${escAttr('https://facebook.com/'+String(so.facebook).replace(/^\/+/,''))}" target="_blank" rel="noopener" title="Facebook${so.facebookSource==='search'?' (found via search — unverified)':''}">${ic('facebook',so.facebookSource==='search'?'#3D6690':'#4D9FFF',15)}</a>`);
+  if(so.google)it.push(`<a class="sic" href="${escAttr('https://maps.google.com/?q='+encodeURIComponent(b.name))}" target="_blank" rel="noopener" title="Google">${ic('globe','#8DA0BC',15)}</a>`);
   return it.length?`<div class="sics">${it.join('')}</div>`:'<span style="color:var(--dim)">—</span>';}
 export function haversine(a,b){const R=6371,dLat=(b.lat-a.lat)*Math.PI/180,dLng=(b.lng-a.lng)*Math.PI/180;const x=Math.sin(dLat/2)**2+Math.cos(a.lat*Math.PI/180)*Math.cos(b.lat*Math.PI/180)*Math.sin(dLng/2)**2;return R*2*Math.atan2(Math.sqrt(x),Math.sqrt(1-x));}
 

@@ -1,18 +1,17 @@
-// Entry point. Because the markup drives everything through inline on* handlers (which run in
-// global scope), every function an on* attribute names is exposed on `window` here. Also sets up
-// the static event listeners, icon placeholders, and the Supabase auth gate that boots the app.
+// Entry point. Sets up the app-shell event listeners, icon placeholders, and the Supabase auth gate
+// that boots the app. Events are delegated (see actions.js) — markup carries data-action attributes,
+// not inline handlers, so nothing needs to be exposed on `window`.
 import {$} from './helpers.js';
+import {delegate} from './actions.js';
 import {ic} from './icons.js';
 import {state,LEADS,REPS,EVENTS,setCurrentUserName} from './state.js';
 import {sb} from './sb.js';
-import {loadAllData,reEnrich,setStage,deleteLead,saveLeadNotes,saveLeadNextAction,auditLeadSite,saveLeadValue,pickLeadPackage} from './data.js';
-import {go,render,updateBadges,renderRepFilter} from './router.js';
-import {loadSettings,addPackage,removePackage,saveSettings,addSearchType,removeSearchType,resetSearchTypes} from './settings.js';
-import {runFinder,addFromFinder,setFinderCat,setFinderGap,setFinderSort,renderAreaSuggest,pickArea,hideAreaSuggest} from './finder.js';
-import {openLead,closeDrawer,openConfirm,closeConfirm,doConfirm,askDeleteLead} from './drawer.js';
-import {refreshReviewSummary,regenEmail,sendGmail,sendDefault,copyEmail} from './outreach.js';
+import {loadAllData} from './data.js';
+import {go,render,renderRepFilter} from './router.js';
+import {loadSettings} from './settings.js';
+import {openLead} from './drawer.js';
 import {openAI,closeAI,aiSend} from './assistant.js';
-import {loadHunterBrief,saveHunterBrief,startHunt,stopHunt,redraft,openHunt,addHunterLead,copyHunterMessage} from './hunter.js';
+import {loadHunterBrief} from './hunter.js';
 
 /* ---- sidebar collapse (desktop) ---- */
 // When collapsed, the sidebar shrinks to an icon-only rail; the label text is moved to each nav
@@ -21,7 +20,7 @@ function applyNavCollapsed(collapsed){
   const app=document.getElementById('app'), btn=document.getElementById('navtoggle');
   app.classList.toggle('nav-collapsed',collapsed);
   if(btn)btn.title=collapsed?'Expand sidebar':'Collapse sidebar';
-  document.querySelectorAll('#nav a[data-view], #nav a[onclick]').forEach(a=>{
+  document.querySelectorAll('#nav a[data-view], #nav a[data-action]').forEach(a=>{
     const label=a.querySelector('span:not(.badge)');
     if(label)a.title=collapsed?label.textContent:'';
   });
@@ -33,21 +32,25 @@ export function toggleNav(){
 }
 if(localStorage.getItem('lg_nav_collapsed')==='1')applyNavCollapsed(true);
 
-/* ---- expose everything the inline on* handlers reference ---- */
 export function logout(){sb.auth.signOut();}
-Object.assign(window,{
-  $,state,go,render,updateBadges,
-  openLead,closeDrawer,openConfirm,closeConfirm,doConfirm,askDeleteLead,setStage,deleteLead,
-  saveLeadNotes,saveLeadNextAction,auditLeadSite,reEnrich,saveLeadValue,pickLeadPackage,
-  addPackage,removePackage,saveSettings,addSearchType,removeSearchType,resetSearchTypes,
-  refreshReviewSummary,regenEmail,sendGmail,sendDefault,copyEmail,
-  runFinder,addFromFinder,setFinderCat,setFinderGap,setFinderSort,renderAreaSuggest,pickArea,hideAreaSuggest,
-  openAI,closeAI,aiSend,
-  saveHunterBrief,startHunt,stopHunt,redraft,openHunt,addHunterLead,copyHunterMessage,
-  logout,doLogin,toggleNav,
-});
 
 /* ---- static wiring ---- */
+// App-shell actions (login, nav, assistant panel) — one listener per event type on <body>. Each view
+// registers its own delegates on its container (see actions.js); nothing is attached to window.
+delegate(document.body,{
+  'login':()=>doLogin(),
+  'logout':()=>logout(),
+  'toggle-nav':()=>toggleNav(),
+  'open-ai':()=>openAI(),
+  'close-ai':()=>closeAI(),
+  'ai-send':()=>aiSend(),
+  'ai-suggest':({id})=>aiSend(id),
+});
+delegate(document.body,{
+  'login-email-enter':({event})=>{if(event.key==='Enter')$('#loginPassword').focus();},
+  'login-password-enter':({event})=>{if(event.key==='Enter')doLogin();},
+  'ai-enter':({event})=>{if(event.key==='Enter')aiSend();},
+},'keydown','on-keydown');
 document.querySelectorAll('#nav a[data-view]').forEach(a=>a.addEventListener('click',()=>go(a.dataset.view)));
 $('#repfilter').addEventListener('change',e=>{state.rep=e.target.value;render(state.view);});
 $('#globalsearch').addEventListener('keydown',e=>{if(e.key==='Enter'){const q=e.target.value.toLowerCase();const hit=LEADS.find(l=>l.name.toLowerCase().includes(q));if(hit)openLead(hit.id);}});

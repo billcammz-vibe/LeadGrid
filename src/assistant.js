@@ -1,7 +1,7 @@
 // Grid Assistant panel. The answers come from Claude via /api/assistant, which looks up the signed-in
 // user's own pipeline with read-only tools (see server/assistant.js). Nothing here answers locally:
 // if the request fails, the panel says so instead of guessing.
-import {$,esc,cap,jsArg} from './helpers.js';
+import {$,esc,escAttr,cap} from './helpers.js';
 import {AI_SUGG,currentUserName} from './state.js';
 import {apiFetch} from './sb.js';
 
@@ -16,7 +16,7 @@ export function openAI(){
   }
 }
 export function closeAI(){$('#aipanel').classList.remove('open');$('#aifab').style.display='grid';}
-function renderSugg(){$('#aisugg').innerHTML=AI_SUGG.map(s=>`<button onclick="aiSend(${jsArg(s)})">${esc(s)}</button>`).join('');}
+function renderSugg(){$('#aisugg').innerHTML=AI_SUGG.map(s=>`<button data-action="ai-suggest" data-id="${escAttr(s)}">${esc(s)}</button>`).join('');}
 
 function scroll(){$('#aibody').scrollTop=1e6;}
 function aiBot(html,cls){const d=document.createElement('div');d.className='msg bot'+(cls?' '+cls:'');d.innerHTML=html;$('#aibody').appendChild(d);scroll();return d;}
