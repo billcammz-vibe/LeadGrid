@@ -7,6 +7,7 @@
 // seven survive. The twelve ballots favour Parkdale, Riverbend and Kingston Road. In the final check
 // one voter objects to Riverbend and the Teardown overrules the objection — so the replay shows
 // dissent being kept rather than hidden.
+import { demoFooter } from './footer.js';
 const PX = (host, shows, date) => ({ url: `https://${host}`, shows, date });
 
 const L = (scoutId, name, slug, need, proof, contact, fate) => ({
@@ -72,7 +73,7 @@ const DRAFTS = {
 
 // Handles one /api/hunt stage. `body` is exactly what src/hunter.js sends.
 export function huntStage(body) {
-  const { stage } = body;
+  const { stage, brief = {} } = body;
   const usage = { cost: 0, unpriced: 0, calls: 1, webSearches: 0 }; // a replay costs nothing; the call count is still real
   const ok = (o) => ({ ...o, usage });
 
@@ -104,7 +105,7 @@ export function huntStage(body) {
     return ok({ rulings: (body.objections || []).map((o) => ({ leadId: o.leadId, agree: false, why: 'A receptionist ad is a buying signal for bookings help, not evidence against it.' })) });
   }
   if (stage === 'draft') {
-    return ok({ drafts: (body.leads || []).map((l) => { const m = DRAFTS[l.name] || `Hi — I came across ${l.name.replace(' (sample)', '')} and noticed a small gap an online booking page could close. I can mock one up for free; would you like to see it?`; return { id: l.id, message: m, words: m.split(/\s+/).length }; }) });
+    return ok({ drafts: (body.leads || []).map((l) => { const m = DRAFTS[l.name] || `Hi — I came across ${l.name.replace(' (sample)', '')} and noticed a small gap an online booking page could close. I can mock one up for free; would you like to see it?`; return { id: l.id, message: `${m}\n\n${demoFooter({ name: brief.senderName, company: brief.senderCompany, site: brief.senderSite, address: brief.senderAddress, unsubscribe: brief.unsubscribe })}`, words: m.split(/\s+/).length }; }) });
   }
   const err = new Error(`Unknown stage "${stage}"`); err.status = 400; throw err;
 }

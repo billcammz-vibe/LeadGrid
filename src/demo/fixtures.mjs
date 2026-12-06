@@ -74,6 +74,7 @@ export const brief = {
   price: '$2,000 – $6,000',
   idealClient: 'Independent dental, physio and vet clinics with 5–20 staff',
   area: 'Toronto, ON', senderName: 'Alex Morgan', senderCompany: 'Sample Studio', senderSite: 'https://sample-studio.example', senderCity: 'Toronto',
+  senderAddress: '100 Example Street, Toronto, ON M5V 0A1', unsubscribe: 'unsubscribe@sample-studio.example',
 };
 
 /* ---- one finished hunt (shape = what src/hunter.js persists in hunts.result) ---- */

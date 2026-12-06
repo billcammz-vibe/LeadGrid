@@ -156,6 +156,8 @@ What the code actually does, including where it falls short.
 
 Also: LLM output that drives behaviour (hunt stages, email drafts, review themes) is read through forced tool use plus schema validation rather than regex over prose, and Claude model names are environment configuration, not literals.
 
+**Outreach compliance.** LeadGrid never sends anything; every generated message ends with a footer (business name, mailing address, unsubscribe line) built in code from your settings, and it refuses to draft without them. It does not track consent or process unsubscribes, and it is not legal advice. [`docs/COMPLIANCE.md`](docs/COMPLIANCE.md) lists exactly what it does, what it doesn't, and what to confirm with a real source before sending at volume.
+
 ---
 
 ## Tech stack
@@ -172,6 +174,7 @@ Also: LLM output that drives behaviour (hunt stages, email drafts, review themes
 - **Measure the Hunter.** Build a small labelled set of known-good and known-bad leads and report the Teardown's precision/recall, so the claims above are numbers, not design intent.
 - **Provision Upstash Redis in production** and test the limiter against it; today it's verified against mocks and an unreachable endpoint only.
 - **Close the gaps flagged above:** make social-name matching symmetric, cap third-party API response sizes and set explicit Anthropic timeouts, bound the stage inputs the Hunter accepts, and drop the legacy `VITE_GOOGLE_API_KEY` fallback in the server code.
+- **Add a consent log and a suppression list** so an unsubscribed or never-consented address can't be drafted to again (see [`docs/COMPLIANCE.md`](docs/COMPLIANCE.md)).
 - **Roll back optimistic writes** that fail (a failed save currently shows an error but leaves the UI state ahead of the database).
 - **Test the DOM views and RLS** in CI (a jsdom harness exists only as ad-hoc checks, and policies are untested against a real database).
 
