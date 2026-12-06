@@ -6,7 +6,9 @@
 [![Node 22](https://img.shields.io/badge/node-22-339933?logo=node.js&logoColor=white)](https://nodejs.org)
 [![License](https://img.shields.io/badge/license-see%20LICENSE-lightgrey)](LICENSE)
 
-**Live app:** https://leadgrid-two.vercel.app — sign-in is restricted to an allow-listed account (see [Security](#security-and-correctness-decisions)), so a visitor will see the login screen. The screenshots below were captured from the real app running on **fictional sample data**; `npm run screenshots` regenerates them.
+**Live demo:** https://leadgrid-demo.vercel.app — no sign-in. It runs entirely in your browser on **fictional sample data** (a yellow "Demo data" banner is always shown): open a lead to see the review summary and outreach email, try the Finder, ask the assistant, or press *Start hunt* to watch a scripted Client Hunter replay. Nothing is saved, no live APIs are called, and no real pipeline is exposed — it is a separate deployment with no keys. How that is enforced, and what it is not, is in [Public demo](docs/SETUP.md#public-demo).
+
+The real app ([leadgrid-two.vercel.app](https://leadgrid-two.vercel.app)) is restricted to an allow-listed account (see [Security](#security-and-correctness-decisions)), so a visitor there sees only the login screen. The screenshots below come from the same fictional data; `npm run screenshots` regenerates them.
 
 ![Client Hunter results](docs/screenshots/5-hunter.png)
 <sub>Client Hunter output (sample data). Every business, review and URL in the screenshots is invented.</sub>
