@@ -1,17 +1,22 @@
 {
   "name": "leadgrid",
   "version": "1.0.0",
-  "description": "A B2B lead-generation prototype: interactive Google Maps view, CRM, Lead Finder (Google Places), routes, calendar, reps, and an AI outreach drawer. Markup in `index.html`, styles in `styles.css`, app logic split into ES modules under `src/` (bundled by Vite), with paid Google/Tavily calls proxied through `api/`.",
-  "main": "index.js",
+  "description": "A client-finding pipeline for local-business outreach: find businesses via Google Places, score and enrich them, draft outreach with Claude, and track them through a CRM pipeline. Vite single-page app on Supabase, with paid API calls proxied through server-side functions.",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
     "lint": "eslint ."
   },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
+  "keywords": [
+    "lead-generation",
+    "crm",
+    "google-places",
+    "supabase",
+    "claude"
+  ],
+  "author": "Vanta Marketing",
+  "license": "SEE LICENSE IN LICENSE",
   "type": "commonjs",
   "devDependencies": {
     "eslint": "^9.39.5",
@@ -23,5 +28,6 @@
     "@supabase/supabase-js": "^2.110.2",
     "@upstash/ratelimit": "^2.2.4",
     "@upstash/redis": "^1.41.1"
-  }
+  },
+  "private": true
 }
