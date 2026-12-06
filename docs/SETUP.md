@@ -138,8 +138,13 @@ npm run build:demo     # -> dist-demo/ (static; serve it with any static host)
 npm run demo:check     # builds it, loads it in headless Chrome, fails on any network call or broken view
 ```
 
+**What the demo is not:** none of the AI output is generated. The email draft, review summary, assistant
+answers, Finder results, site audit and every Client Hunter stage are fixed text chosen by simple rules, so it shows
+how the app *works*, not how good Claude's answers are. The hunt replay runs the real browser-side pipeline
+(de-duplication, ballot tally, final-check loop) over canned stage responses and always reaches the same result.
+
 **Deploying it:** create a *separate* Vercel project from the same repo, set the single environment
-variable `VITE_DEMO_MODE=true` (Production), and set no keys at all. As a second line of defence, the
+variable `VITE_DEMO_MODE=true` (Production and Preview), and set no keys at all. Deploy it from a clone linked to that project (`vercel link --project <name>`, then `vercel deploy --prod`); it does not redeploy when you push to `master` unless you connect the Git repo to it. As a second line of defence, the
 serverless functions answer `404` to everything when that variable is present (`server/observe.js`), so even
 a stray request cannot reach auth, a database or a paid API.
 

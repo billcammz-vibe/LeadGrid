@@ -1,5 +1,5 @@
 // Drives the built PUBLIC DEMO in headless Chrome and proves its promises, with the network locked down:
-//   npm run demo:check
+//   npm run demo:check                      (or DEMO_URL=https://your-demo.example npm run demo:check)
 // It builds the demo (VITE_DEMO_MODE=true) into dist-demo/, serves it with `vite preview`, then
 // aborts every request that is not the local static server. The run fails if the page tried to call
 // /api/*, Supabase or anything else, or if the banner, the lead drawer (summary + email) or the hunt
@@ -8,27 +8,29 @@ import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { chromium } from 'playwright-core';
 
+// DEMO_URL=https://… checks an already-deployed demo instead of building and serving one locally.
 const PORT = 5198;
-const ORIGIN = `http://localhost:${PORT}`;
+const LIVE = process.env.DEMO_URL ? process.env.DEMO_URL.replace(/\/$/, '') : '';
+const ORIGIN = LIVE || `http://localhost:${PORT}`;
 const CHROME = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 if (!existsSync(CHROME)) throw new Error(`Chrome not found at ${CHROME}; set CHROME_PATH`);
 
 const sh = (cmd, args, env) => { const r = spawnSync(cmd, args, { stdio: 'inherit', env: { ...process.env, ...env } }); if (r.status) throw new Error(`${cmd} ${args.join(' ')} failed`); };
-sh('npx', ['vite', 'build', '--outDir', 'dist-demo', '--emptyOutDir'], { VITE_DEMO_MODE: 'true', VITE_SUPABASE_URL: '', VITE_SUPABASE_ANON_KEY: '' });
+if (!LIVE) sh('npx', ['vite', 'build', '--outDir', 'dist-demo', '--emptyOutDir'], { VITE_DEMO_MODE: 'true', VITE_SUPABASE_URL: '', VITE_SUPABASE_ANON_KEY: '' });
 
 const fails = [];
 const check = (name, ok, extra = '') => { console.log(ok ? 'PASS' : 'FAIL', name, ok ? '' : extra); if (!ok) fails.push(name); };
 
 // the normal build must not contain the demo backend or its fixtures
-if (existsSync('dist/assets')) {
+if (!LIVE && existsSync('dist/assets')) {
   const js = readdirSync('dist/assets').filter((f) => f.endsWith('.js')).map((f) => readFileSync(`dist/assets/${f}`, 'utf8')).join('\n');
   check('normal build (npm run build) has no demo fixtures', !/Parkdale Family Dental|Maple Row Dental|Demo visitor/.test(js));
 } else console.log('SKIP normal-build check (run npm run build first)');
 
-const server = spawn('npx', ['vite', 'preview', '--outDir', 'dist-demo', '--port', String(PORT), '--strictPort'], { stdio: 'ignore' });
+const server = LIVE ? { kill() {} } : spawn('npx', ['vite', 'preview', '--outDir', 'dist-demo', '--port', String(PORT), '--strictPort'], { stdio: 'ignore' });
 const stop = () => { try { server.kill(); } catch { /* gone */ } };
 process.on('exit', stop);
-for (let i = 0; i < 60; i++) { try { if ((await fetch(ORIGIN)).ok) break; } catch { /* not yet */ } await new Promise((r) => setTimeout(r, 250)); }
+for (let i = 0; i < 60 && !LIVE; i++) { try { if ((await fetch(ORIGIN)).ok) break; } catch { /* not yet */ } await new Promise((r) => setTimeout(r, 250)); }
 
 try {
   const browser = await chromium.launch({ executablePath: CHROME, headless: true });
