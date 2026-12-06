@@ -50,7 +50,9 @@ function normalizeUsage(u) {
 
 // Estimated USD for one call, or null when the model has no entry in PRICES.
 function estimateCost(model, u) {
-  const p = PRICES[model];
+  // own-property check: PRICES is a plain object, so a model named 'constructor' or 'toString' would
+  // otherwise resolve to an inherited function and make the cost NaN.
+  const p = Object.hasOwn(PRICES, model) ? PRICES[model] : null;
   if (!p) return null;
   const prompt = u.inputTokens + u.cacheWriteTokens + u.cacheReadTokens;
   const rate = p.longPrompt && prompt > p.longPrompt.over ? p.longPrompt : p;
