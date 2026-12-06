@@ -1,289 +1,672 @@
--- LeadGrid schema — paste this into the Supabase SQL editor (SQL Editor > New query > Run).
--- This is the full, current schema for a FRESH project. An existing project gets here by running
--- the files in migrations/ in order (the last one, 20261206000000_owner_scoped_rls.sql, adds the
--- owner columns and policies below).
+-- ============================================================================================
+-- GENERATED FILE — DO NOT EDIT BY HAND.
+-- This is a snapshot of the database as it looks after every file in supabase/migrations/ has run
+-- (the migrations are the single source of truth). Regenerate it with:   npm run schema
+-- It was built from: 20261206040000_configurable_settings.sql
 --
--- Every row has an owner_id (defaults to the signed-in user, so the app never has to send it) and
--- row-level security lets each user see and change only their own rows.
+-- Fresh project, no CLI:  paste this whole file into the Supabase SQL editor and run it ONCE.
+-- Fresh project, CLI:     don't use this file — run `supabase db push` (it applies the migrations).
+-- Existing project:       never run this file; apply new migrations with `supabase db push`.
+-- ============================================================================================
 
-create table reps (
-  id text primary key,
-  owner_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
-  name text not null,
-  init text,
-  color text,
-  area text,
-  created_at timestamptz default now()
-);
+SET check_function_bodies = false;
 
-create table leads (
-  id text primary key,
-  owner_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
-  source_id text,
-  name text not null,
-  cat text, city text, province text, postal text, street text, address text,
-  lat double precision, lng double precision,
-  phone text, website boolean, web text,
-  rating numeric, review_count int,
-  value numeric,                       -- deal value in dollars, entered by you; NULL = unvalued (never guessed)
-  email text,
-  socials jsonb default '{}',
-  reviews jsonb default '[]',
-  hot boolean default false,
-  score int,
-  gaps jsonb,
-  gap_summary text,
-  demand_signal numeric,
-  business_status text,
-  site_audit jsonb,                    -- PageSpeed/Lighthouse audit for leads with a website; null = not checked
-  review_summary jsonb,                -- cached Claude summary of the real Google reviews; null = not generated
-  stage text default 'new',            -- new | contacted | replied | won | lost
-  notes text,
-  next_action text,
-  next_action_at timestamptz,
-  rep_id text references reps(id) on delete set null,
-  enrich_checked boolean default false,
-  enrich_ok boolean,
-  enrich_note text,
-  created_at timestamptz default now(),
-  updated_at timestamptz default now()
-);
+--
+-- Name: set_updated_at(); Type: FUNCTION; Schema: public; Owner: -
+--
 
--- Append-only per-lead activity log (stage changes, notes, next-action edits, outreach).
-create table lead_history (
-  id uuid primary key default gen_random_uuid(),
-  owner_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
-  lead_id text references leads(id) on delete cascade,
-  at timestamptz default now(),
-  kind text not null,                  -- created | stage_change | note | next_action | email_drafted | value
-  body text,
-  meta jsonb default '{}',
-  created_at timestamptz default now()
-);
-create index lead_history_lead_id_at on lead_history (lead_id, at desc);
-create index lead_history_owner_id on lead_history (owner_id);
-
-create table events (
-  id uuid primary key default gen_random_uuid(),
-  owner_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
-  lead_id text references leads(id) on delete cascade,
-  rep_id text references reps(id) on delete cascade,
-  type text,
-  starts_at timestamptz not null,
-  duration_minutes int default 30,
-  created_at timestamptz default now()
-);
-create index events_owner_id on events (owner_id);
-create index events_lead_id on events (lead_id);
-
--- Keep updated_at honest on every UPDATE, so the dashboard's "recent activity"
--- feed (built off this column) reflects real edits, not just inserts.
-create or replace function set_updated_at() returns trigger as $$
+CREATE FUNCTION public.set_updated_at() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
 begin new.updated_at = now(); return new; end;
-$$ language plpgsql;
+$$;
 
-create trigger leads_set_updated_at before update on leads
-  for each row execute function set_updated_at();
+--
+-- Name: usage_by_route(timestamp with time zone); Type: FUNCTION; Schema: public; Owner: -
+--
 
--- One CRM lead per source business PER OWNER: source_id is the Google Place id a lead was imported
--- from, so this stops the same business being added twice by the same user (without stopping a
--- different user from saving it). Partial, so manually-created leads with a null source_id are unaffected.
-create unique index if not exists leads_source_id_unique
-  on leads (owner_id, source_id)
-  where source_id is not null;
-create index leads_owner_id on leads (owner_id);
-create index reps_owner_id on reps (owner_id);
-
--- Client Hunter (see migrations/20261119000000_client_hunter.sql)
--- hunter_settings holds one saved brief per user, so its key is (owner_id, id).
-create table if not exists hunter_settings (
-  id text not null default 'default',
-  owner_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
-  brief jsonb not null default '{}',
-  updated_at timestamptz default now(),
-  primary key (owner_id, id)
-);
-
--- workspace_settings: your own service packages and the stage probabilities for the weighted pipeline.
-create table if not exists workspace_settings (
-  id text not null default 'default',
-  owner_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
-  packages jsonb not null default '[]',            -- [{id,name,price}]
-  stage_probabilities jsonb not null default '{}', -- {new:10,contacted:25,replied:50} (percent)
-  search_types jsonb not null default '[{"cat": "Dental", "term": "dentists"}, {"cat": "Medical", "term": "medical clinics"}, {"cat": "Veterinary", "term": "veterinary clinics"}, {"cat": "Hair & Beauty", "term": "hair salons and barbershops"}, {"cat": "Nail Salon", "term": "nail salons"}, {"cat": "Spa", "term": "spas and beauty clinics"}, {"cat": "Restaurant", "term": "restaurants"}, {"cat": "Cafe", "term": "cafes"}, {"cat": "Auto Repair", "term": "auto repair shops"}, {"cat": "Fitness", "term": "gyms and fitness studios"}, {"cat": "Plumbing", "term": "plumbers"}, {"cat": "HVAC", "term": "HVAC contractors"}, {"cat": "Electrical", "term": "electricians"}, {"cat": "Cleaning", "term": "cleaning services"}, {"cat": "Landscaping", "term": "landscaping companies"}, {"cat": "Real Estate", "term": "real estate agencies"}, {"cat": "Legal", "term": "law firms"}, {"cat": "Pet Grooming", "term": "pet groomers"}]'::jsonb,       -- Lead Finder default business types [{cat,term}]
-  area_suggestions jsonb not null default '["Mississauga, ON", "Oakville, ON", "North York, ON", "Vaughan, ON", "Scarborough, ON", "Toronto, ON", "Etobicoke, ON", "Brampton, ON", "Richmond Hill, ON", "Markham, ON", "Muscat, Oman", "Salalah, Oman", "Sohar, Oman", "Nizwa, Oman", "Sur, Oman", "Rustaq, Oman"]'::jsonb, -- Finder area autosuggest
-  gap_weights jsonb not null default '{"weights": {"unanswered": 0.6, "no_website": 0.7, "odd_status": 0.6, "weak_site": 0.4, "low_rating": 0.28, "few_reviews": 0.16}, "unanswered_step": 0.15}'::jsonb, -- gap severities + per-extra-complaint step
-  updated_at timestamptz default now(),
-  primary key (owner_id, id)
-);
-
-create table if not exists hunts (
-  id uuid primary key default gen_random_uuid(),
-  owner_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
-  created_at timestamptz default now(),
-  brief jsonb not null default '{}',
-  status text default 'done',          -- done | none_found
-  summary text,                        -- one-line result, shown in the history list
-  result jsonb not null default '{}',  -- leads, removals, scores, ballots, final checks, top 3 + drafts
-  cost numeric(12,6),                  -- estimated USD for the whole hunt (see api_usage)
-  cost_unpriced integer not null default 0
-);
-create index if not exists hunts_owner_id on hunts (owner_id, created_at desc);
-
-create table if not exists api_usage (
-  id uuid primary key default gen_random_uuid(),
-  owner_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
-  route text not null,                       -- hunt | generate-email | summarize-reviews | assistant
-  stage text,                                -- hunt stage (scout, teardown, judge, …); null elsewhere
-  model text not null,
-  run_id text,                               -- groups one hunt's calls (the browser's run id)
-  input_tokens integer not null default 0,   -- uncached input only
-  output_tokens integer not null default 0,
-  cache_write_tokens integer not null default 0,
-  cache_read_tokens integer not null default 0,
-  web_searches integer not null default 0,
-  estimated_cost numeric(12,6),
-  created_at timestamptz not null default now()
-);
-create index if not exists api_usage_owner_created_idx on api_usage (owner_id, created_at desc);
-create index if not exists api_usage_run_idx on api_usage (owner_id, run_id);
-
-alter table reps enable row level security;
-alter table leads enable row level security;
-alter table events enable row level security;
-alter table lead_history enable row level security;
-alter table hunter_settings enable row level security;
-alter table workspace_settings enable row level security;
-alter table hunts enable row level security;
-alter table api_usage enable row level security;
-
-/* ---------------------------------------------------------------------------------------------
-   Row-level security — owner-scoped. Same policies as migrations/20261206000000_owner_scoped_rls.sql
-   (see the comments there for the reasoning). Short version:
-     * USING      = which existing rows you may see / change / delete.
-     * WITH CHECK = what a row must look like after you write it (owner_id must be you).
-     * (select auth.uid()) is evaluated once per query instead of once per row.
-     * reps / leads / hunter_settings / hunts: owner_id = you.
-     * leads may only be assigned to one of your own reps.
-     * events / lead_history: allowed only if their parent lead is yours (events' rep must be yours too).
-   --------------------------------------------------------------------------------------------- */
-
--- reps
-create policy "reps_select_own" on reps for select to authenticated
-  using (owner_id = (select auth.uid()));
-create policy "reps_insert_own" on reps for insert to authenticated
-  with check (owner_id = (select auth.uid()));
-create policy "reps_update_own" on reps for update to authenticated
-  using (owner_id = (select auth.uid()))
-  with check (owner_id = (select auth.uid()));
-create policy "reps_delete_own" on reps for delete to authenticated
-  using (owner_id = (select auth.uid()));
-
--- leads
-create policy "leads_select_own" on leads for select to authenticated
-  using (owner_id = (select auth.uid()));
-create policy "leads_insert_own" on leads for insert to authenticated
-  with check (
-    owner_id = (select auth.uid())
-    and (rep_id is null or exists (select 1 from reps r where r.id = leads.rep_id and r.owner_id = (select auth.uid())))
-  );
-create policy "leads_update_own" on leads for update to authenticated
-  using (owner_id = (select auth.uid()))
-  with check (
-    owner_id = (select auth.uid())
-    and (rep_id is null or exists (select 1 from reps r where r.id = leads.rep_id and r.owner_id = (select auth.uid())))
-  );
-create policy "leads_delete_own" on leads for delete to authenticated
-  using (owner_id = (select auth.uid()));
-
--- events (follow the parent lead)
-create policy "events_select_via_lead" on events for select to authenticated
-  using (exists (select 1 from leads l where l.id = events.lead_id and l.owner_id = (select auth.uid())));
-create policy "events_insert_via_lead" on events for insert to authenticated
-  with check (
-    owner_id = (select auth.uid())
-    and exists (select 1 from leads l where l.id = events.lead_id and l.owner_id = (select auth.uid()))
-    and (rep_id is null or exists (select 1 from reps r where r.id = events.rep_id and r.owner_id = (select auth.uid())))
-  );
-create policy "events_update_via_lead" on events for update to authenticated
-  using (exists (select 1 from leads l where l.id = events.lead_id and l.owner_id = (select auth.uid())))
-  with check (
-    owner_id = (select auth.uid())
-    and exists (select 1 from leads l where l.id = events.lead_id and l.owner_id = (select auth.uid()))
-    and (rep_id is null or exists (select 1 from reps r where r.id = events.rep_id and r.owner_id = (select auth.uid())))
-  );
-create policy "events_delete_via_lead" on events for delete to authenticated
-  using (exists (select 1 from leads l where l.id = events.lead_id and l.owner_id = (select auth.uid())));
-
--- lead_history (follow the parent lead)
-create policy "lead_history_select_via_lead" on lead_history for select to authenticated
-  using (exists (select 1 from leads l where l.id = lead_history.lead_id and l.owner_id = (select auth.uid())));
-create policy "lead_history_insert_via_lead" on lead_history for insert to authenticated
-  with check (
-    owner_id = (select auth.uid())
-    and exists (select 1 from leads l where l.id = lead_history.lead_id and l.owner_id = (select auth.uid()))
-  );
-create policy "lead_history_update_via_lead" on lead_history for update to authenticated
-  using (exists (select 1 from leads l where l.id = lead_history.lead_id and l.owner_id = (select auth.uid())))
-  with check (
-    owner_id = (select auth.uid())
-    and exists (select 1 from leads l where l.id = lead_history.lead_id and l.owner_id = (select auth.uid()))
-  );
-create policy "lead_history_delete_via_lead" on lead_history for delete to authenticated
-  using (exists (select 1 from leads l where l.id = lead_history.lead_id and l.owner_id = (select auth.uid())));
-
--- hunter_settings
-create policy "hunter_settings_select_own" on hunter_settings for select to authenticated
-  using (owner_id = (select auth.uid()));
-create policy "hunter_settings_insert_own" on hunter_settings for insert to authenticated
-  with check (owner_id = (select auth.uid()));
-create policy "hunter_settings_update_own" on hunter_settings for update to authenticated
-  using (owner_id = (select auth.uid()))
-  with check (owner_id = (select auth.uid()));
-create policy "hunter_settings_delete_own" on hunter_settings for delete to authenticated
-  using (owner_id = (select auth.uid()));
-
--- workspace_settings
-create policy "workspace_settings_select_own" on workspace_settings for select to authenticated
-  using (owner_id = (select auth.uid()));
-create policy "workspace_settings_insert_own" on workspace_settings for insert to authenticated
-  with check (owner_id = (select auth.uid()));
-create policy "workspace_settings_update_own" on workspace_settings for update to authenticated
-  using (owner_id = (select auth.uid()))
-  with check (owner_id = (select auth.uid()));
-create policy "workspace_settings_delete_own" on workspace_settings for delete to authenticated
-  using (owner_id = (select auth.uid()));
-
--- hunts
-create policy "hunts_select_own" on hunts for select to authenticated
-  using (owner_id = (select auth.uid()));
-create policy "hunts_insert_own" on hunts for insert to authenticated
-  with check (owner_id = (select auth.uid()));
-create policy "hunts_update_own" on hunts for update to authenticated
-  using (owner_id = (select auth.uid()))
-  with check (owner_id = (select auth.uid()));
-create policy "hunts_delete_own" on hunts for delete to authenticated
-  using (owner_id = (select auth.uid()));
-
--- api_usage
-create policy "api_usage_select_own" on api_usage for select to authenticated
-  using (owner_id = (select auth.uid()));
-create policy "api_usage_insert_own" on api_usage for insert to authenticated
-  with check (owner_id = (select auth.uid()));
-create policy "api_usage_update_own" on api_usage for update to authenticated
-  using (owner_id = (select auth.uid()))
-  with check (owner_id = (select auth.uid()));
-create policy "api_usage_delete_own" on api_usage for delete to authenticated
-  using (owner_id = (select auth.uid()));
-
-
--- Spend per route since a point in time. SECURITY INVOKER (the default), so RLS limits it to your rows.
-create or replace function usage_by_route(p_since timestamptz)
-returns table (route text, calls bigint, cost numeric, unpriced bigint)
-language sql stable security invoker as $$
+CREATE FUNCTION public.usage_by_route(p_since timestamp with time zone) RETURNS TABLE(route text, calls bigint, cost numeric, unpriced bigint)
+    LANGUAGE sql STABLE
+    AS $$
   select route, count(*), coalesce(sum(estimated_cost), 0), count(*) filter (where estimated_cost is null)
   from api_usage
   where created_at >= p_since
   group by route
   order by 3 desc;
 $$;
+
+--
+-- Name: api_usage; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.api_usage (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    owner_id uuid DEFAULT auth.uid() NOT NULL,
+    route text NOT NULL,
+    stage text,
+    model text NOT NULL,
+    run_id text,
+    input_tokens integer DEFAULT 0 NOT NULL,
+    output_tokens integer DEFAULT 0 NOT NULL,
+    cache_write_tokens integer DEFAULT 0 NOT NULL,
+    cache_read_tokens integer DEFAULT 0 NOT NULL,
+    web_searches integer DEFAULT 0 NOT NULL,
+    estimated_cost numeric(12,6),
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+--
+-- Name: events; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.events (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    lead_id text,
+    rep_id text,
+    type text,
+    starts_at timestamp with time zone NOT NULL,
+    duration_minutes integer DEFAULT 30,
+    created_at timestamp with time zone DEFAULT now(),
+    owner_id uuid DEFAULT auth.uid() NOT NULL
+);
+
+--
+-- Name: hunter_settings; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.hunter_settings (
+    id text DEFAULT 'default'::text NOT NULL,
+    brief jsonb DEFAULT '{}'::jsonb NOT NULL,
+    updated_at timestamp with time zone DEFAULT now(),
+    owner_id uuid DEFAULT auth.uid() NOT NULL
+);
+
+--
+-- Name: hunts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.hunts (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    created_at timestamp with time zone DEFAULT now(),
+    brief jsonb DEFAULT '{}'::jsonb NOT NULL,
+    status text DEFAULT 'done'::text,
+    summary text,
+    result jsonb DEFAULT '{}'::jsonb NOT NULL,
+    owner_id uuid DEFAULT auth.uid() NOT NULL,
+    cost numeric(12,6),
+    cost_unpriced integer DEFAULT 0 NOT NULL
+);
+
+--
+-- Name: lead_history; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.lead_history (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    lead_id text,
+    at timestamp with time zone DEFAULT now(),
+    kind text NOT NULL,
+    body text,
+    meta jsonb DEFAULT '{}'::jsonb,
+    created_at timestamp with time zone DEFAULT now(),
+    owner_id uuid DEFAULT auth.uid() NOT NULL
+);
+
+--
+-- Name: leads; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.leads (
+    id text NOT NULL,
+    source_id text,
+    name text NOT NULL,
+    cat text,
+    city text,
+    province text,
+    postal text,
+    street text,
+    address text,
+    lat double precision,
+    lng double precision,
+    phone text,
+    website boolean,
+    web text,
+    rating numeric,
+    review_count integer,
+    value numeric,
+    email text,
+    socials jsonb DEFAULT '{}'::jsonb,
+    reviews jsonb DEFAULT '[]'::jsonb,
+    hot boolean DEFAULT false,
+    score integer,
+    stage text DEFAULT 'new'::text,
+    rep_id text,
+    enrich_checked boolean DEFAULT false,
+    enrich_ok boolean,
+    enrich_note text,
+    created_at timestamp with time zone DEFAULT now(),
+    updated_at timestamp with time zone DEFAULT now(),
+    gaps jsonb,
+    gap_summary text,
+    demand_signal numeric,
+    business_status text,
+    notes text,
+    next_action text,
+    next_action_at timestamp with time zone,
+    site_audit jsonb,
+    owner_id uuid DEFAULT auth.uid() NOT NULL,
+    review_summary jsonb
+);
+
+--
+-- Name: reps; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.reps (
+    id text NOT NULL,
+    name text NOT NULL,
+    init text,
+    color text,
+    area text,
+    created_at timestamp with time zone DEFAULT now(),
+    owner_id uuid DEFAULT auth.uid() NOT NULL
+);
+
+--
+-- Name: workspace_settings; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.workspace_settings (
+    id text DEFAULT 'default'::text NOT NULL,
+    owner_id uuid DEFAULT auth.uid() NOT NULL,
+    packages jsonb DEFAULT '[]'::jsonb NOT NULL,
+    stage_probabilities jsonb DEFAULT '{}'::jsonb NOT NULL,
+    updated_at timestamp with time zone DEFAULT now(),
+    search_types jsonb DEFAULT '[{"cat": "Dental", "term": "dentists"}, {"cat": "Medical", "term": "medical clinics"}, {"cat": "Veterinary", "term": "veterinary clinics"}, {"cat": "Hair & Beauty", "term": "hair salons and barbershops"}, {"cat": "Nail Salon", "term": "nail salons"}, {"cat": "Spa", "term": "spas and beauty clinics"}, {"cat": "Restaurant", "term": "restaurants"}, {"cat": "Cafe", "term": "cafes"}, {"cat": "Auto Repair", "term": "auto repair shops"}, {"cat": "Fitness", "term": "gyms and fitness studios"}, {"cat": "Plumbing", "term": "plumbers"}, {"cat": "HVAC", "term": "HVAC contractors"}, {"cat": "Electrical", "term": "electricians"}, {"cat": "Cleaning", "term": "cleaning services"}, {"cat": "Landscaping", "term": "landscaping companies"}, {"cat": "Real Estate", "term": "real estate agencies"}, {"cat": "Legal", "term": "law firms"}, {"cat": "Pet Grooming", "term": "pet groomers"}]'::jsonb NOT NULL,
+    area_suggestions jsonb DEFAULT '["Mississauga, ON", "Oakville, ON", "North York, ON", "Vaughan, ON", "Scarborough, ON", "Toronto, ON", "Etobicoke, ON", "Brampton, ON", "Richmond Hill, ON", "Markham, ON", "Muscat, Oman", "Salalah, Oman", "Sohar, Oman", "Nizwa, Oman", "Sur, Oman", "Rustaq, Oman"]'::jsonb NOT NULL,
+    gap_weights jsonb DEFAULT '{"weights": {"weak_site": 0.4, "low_rating": 0.28, "no_website": 0.7, "odd_status": 0.6, "unanswered": 0.6, "few_reviews": 0.16}, "unanswered_step": 0.15}'::jsonb NOT NULL
+);
+
+--
+-- Name: api_usage api_usage_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_usage
+    ADD CONSTRAINT api_usage_pkey PRIMARY KEY (id);
+
+--
+-- Name: events events_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.events
+    ADD CONSTRAINT events_pkey PRIMARY KEY (id);
+
+--
+-- Name: hunter_settings hunter_settings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hunter_settings
+    ADD CONSTRAINT hunter_settings_pkey PRIMARY KEY (owner_id, id);
+
+--
+-- Name: hunts hunts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hunts
+    ADD CONSTRAINT hunts_pkey PRIMARY KEY (id);
+
+--
+-- Name: lead_history lead_history_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lead_history
+    ADD CONSTRAINT lead_history_pkey PRIMARY KEY (id);
+
+--
+-- Name: leads leads_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.leads
+    ADD CONSTRAINT leads_pkey PRIMARY KEY (id);
+
+--
+-- Name: reps reps_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.reps
+    ADD CONSTRAINT reps_pkey PRIMARY KEY (id);
+
+--
+-- Name: workspace_settings workspace_settings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.workspace_settings
+    ADD CONSTRAINT workspace_settings_pkey PRIMARY KEY (owner_id, id);
+
+--
+-- Name: api_usage_owner_created_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX api_usage_owner_created_idx ON public.api_usage USING btree (owner_id, created_at DESC);
+
+--
+-- Name: api_usage_run_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX api_usage_run_idx ON public.api_usage USING btree (owner_id, run_id);
+
+--
+-- Name: events_lead_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX events_lead_id ON public.events USING btree (lead_id);
+
+--
+-- Name: events_owner_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX events_owner_id ON public.events USING btree (owner_id);
+
+--
+-- Name: hunts_created_at; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX hunts_created_at ON public.hunts USING btree (created_at DESC);
+
+--
+-- Name: hunts_owner_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX hunts_owner_id ON public.hunts USING btree (owner_id, created_at DESC);
+
+--
+-- Name: lead_history_lead_id_at; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX lead_history_lead_id_at ON public.lead_history USING btree (lead_id, at DESC);
+
+--
+-- Name: lead_history_owner_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX lead_history_owner_id ON public.lead_history USING btree (owner_id);
+
+--
+-- Name: leads_owner_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX leads_owner_id ON public.leads USING btree (owner_id);
+
+--
+-- Name: leads_source_id_unique; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX leads_source_id_unique ON public.leads USING btree (owner_id, source_id) WHERE (source_id IS NOT NULL);
+
+--
+-- Name: reps_owner_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX reps_owner_id ON public.reps USING btree (owner_id);
+
+--
+-- Name: leads leads_set_updated_at; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER leads_set_updated_at BEFORE UPDATE ON public.leads FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+--
+-- Name: api_usage api_usage_owner_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_usage
+    ADD CONSTRAINT api_usage_owner_id_fkey FOREIGN KEY (owner_id) REFERENCES auth.users(id) ON DELETE CASCADE;
+
+--
+-- Name: events events_lead_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.events
+    ADD CONSTRAINT events_lead_id_fkey FOREIGN KEY (lead_id) REFERENCES public.leads(id) ON DELETE CASCADE;
+
+--
+-- Name: events events_owner_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.events
+    ADD CONSTRAINT events_owner_id_fkey FOREIGN KEY (owner_id) REFERENCES auth.users(id) ON DELETE CASCADE;
+
+--
+-- Name: events events_rep_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.events
+    ADD CONSTRAINT events_rep_id_fkey FOREIGN KEY (rep_id) REFERENCES public.reps(id) ON DELETE CASCADE;
+
+--
+-- Name: hunter_settings hunter_settings_owner_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hunter_settings
+    ADD CONSTRAINT hunter_settings_owner_id_fkey FOREIGN KEY (owner_id) REFERENCES auth.users(id) ON DELETE CASCADE;
+
+--
+-- Name: hunts hunts_owner_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hunts
+    ADD CONSTRAINT hunts_owner_id_fkey FOREIGN KEY (owner_id) REFERENCES auth.users(id) ON DELETE CASCADE;
+
+--
+-- Name: lead_history lead_history_lead_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lead_history
+    ADD CONSTRAINT lead_history_lead_id_fkey FOREIGN KEY (lead_id) REFERENCES public.leads(id) ON DELETE CASCADE;
+
+--
+-- Name: lead_history lead_history_owner_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lead_history
+    ADD CONSTRAINT lead_history_owner_id_fkey FOREIGN KEY (owner_id) REFERENCES auth.users(id) ON DELETE CASCADE;
+
+--
+-- Name: leads leads_owner_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.leads
+    ADD CONSTRAINT leads_owner_id_fkey FOREIGN KEY (owner_id) REFERENCES auth.users(id) ON DELETE CASCADE;
+
+--
+-- Name: leads leads_rep_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.leads
+    ADD CONSTRAINT leads_rep_id_fkey FOREIGN KEY (rep_id) REFERENCES public.reps(id) ON DELETE SET NULL;
+
+--
+-- Name: reps reps_owner_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.reps
+    ADD CONSTRAINT reps_owner_id_fkey FOREIGN KEY (owner_id) REFERENCES auth.users(id) ON DELETE CASCADE;
+
+--
+-- Name: workspace_settings workspace_settings_owner_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.workspace_settings
+    ADD CONSTRAINT workspace_settings_owner_id_fkey FOREIGN KEY (owner_id) REFERENCES auth.users(id) ON DELETE CASCADE;
+
+--
+-- Name: api_usage; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.api_usage ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: api_usage api_usage_delete_own; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY api_usage_delete_own ON public.api_usage FOR DELETE TO authenticated USING ((owner_id = ( SELECT auth.uid() AS uid)));
+
+--
+-- Name: api_usage api_usage_insert_own; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY api_usage_insert_own ON public.api_usage FOR INSERT TO authenticated WITH CHECK ((owner_id = ( SELECT auth.uid() AS uid)));
+
+--
+-- Name: api_usage api_usage_select_own; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY api_usage_select_own ON public.api_usage FOR SELECT TO authenticated USING ((owner_id = ( SELECT auth.uid() AS uid)));
+
+--
+-- Name: api_usage api_usage_update_own; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY api_usage_update_own ON public.api_usage FOR UPDATE TO authenticated USING ((owner_id = ( SELECT auth.uid() AS uid))) WITH CHECK ((owner_id = ( SELECT auth.uid() AS uid)));
+
+--
+-- Name: events; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.events ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: events events_delete_via_lead; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY events_delete_via_lead ON public.events FOR DELETE TO authenticated USING ((EXISTS ( SELECT 1
+   FROM public.leads l
+  WHERE ((l.id = events.lead_id) AND (l.owner_id = ( SELECT auth.uid() AS uid))))));
+
+--
+-- Name: events events_insert_via_lead; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY events_insert_via_lead ON public.events FOR INSERT TO authenticated WITH CHECK (((owner_id = ( SELECT auth.uid() AS uid)) AND (EXISTS ( SELECT 1
+   FROM public.leads l
+  WHERE ((l.id = events.lead_id) AND (l.owner_id = ( SELECT auth.uid() AS uid))))) AND ((rep_id IS NULL) OR (EXISTS ( SELECT 1
+   FROM public.reps r
+  WHERE ((r.id = events.rep_id) AND (r.owner_id = ( SELECT auth.uid() AS uid))))))));
+
+--
+-- Name: events events_select_via_lead; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY events_select_via_lead ON public.events FOR SELECT TO authenticated USING ((EXISTS ( SELECT 1
+   FROM public.leads l
+  WHERE ((l.id = events.lead_id) AND (l.owner_id = ( SELECT auth.uid() AS uid))))));
+
+--
+-- Name: events events_update_via_lead; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY events_update_via_lead ON public.events FOR UPDATE TO authenticated USING ((EXISTS ( SELECT 1
+   FROM public.leads l
+  WHERE ((l.id = events.lead_id) AND (l.owner_id = ( SELECT auth.uid() AS uid)))))) WITH CHECK (((owner_id = ( SELECT auth.uid() AS uid)) AND (EXISTS ( SELECT 1
+   FROM public.leads l
+  WHERE ((l.id = events.lead_id) AND (l.owner_id = ( SELECT auth.uid() AS uid))))) AND ((rep_id IS NULL) OR (EXISTS ( SELECT 1
+   FROM public.reps r
+  WHERE ((r.id = events.rep_id) AND (r.owner_id = ( SELECT auth.uid() AS uid))))))));
+
+--
+-- Name: hunter_settings; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.hunter_settings ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: hunter_settings hunter_settings_delete_own; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY hunter_settings_delete_own ON public.hunter_settings FOR DELETE TO authenticated USING ((owner_id = ( SELECT auth.uid() AS uid)));
+
+--
+-- Name: hunter_settings hunter_settings_insert_own; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY hunter_settings_insert_own ON public.hunter_settings FOR INSERT TO authenticated WITH CHECK ((owner_id = ( SELECT auth.uid() AS uid)));
+
+--
+-- Name: hunter_settings hunter_settings_select_own; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY hunter_settings_select_own ON public.hunter_settings FOR SELECT TO authenticated USING ((owner_id = ( SELECT auth.uid() AS uid)));
+
+--
+-- Name: hunter_settings hunter_settings_update_own; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY hunter_settings_update_own ON public.hunter_settings FOR UPDATE TO authenticated USING ((owner_id = ( SELECT auth.uid() AS uid))) WITH CHECK ((owner_id = ( SELECT auth.uid() AS uid)));
+
+--
+-- Name: hunts; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.hunts ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: hunts hunts_delete_own; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY hunts_delete_own ON public.hunts FOR DELETE TO authenticated USING ((owner_id = ( SELECT auth.uid() AS uid)));
+
+--
+-- Name: hunts hunts_insert_own; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY hunts_insert_own ON public.hunts FOR INSERT TO authenticated WITH CHECK ((owner_id = ( SELECT auth.uid() AS uid)));
+
+--
+-- Name: hunts hunts_select_own; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY hunts_select_own ON public.hunts FOR SELECT TO authenticated USING ((owner_id = ( SELECT auth.uid() AS uid)));
+
+--
+-- Name: hunts hunts_update_own; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY hunts_update_own ON public.hunts FOR UPDATE TO authenticated USING ((owner_id = ( SELECT auth.uid() AS uid))) WITH CHECK ((owner_id = ( SELECT auth.uid() AS uid)));
+
+--
+-- Name: lead_history; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.lead_history ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: lead_history lead_history_delete_via_lead; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY lead_history_delete_via_lead ON public.lead_history FOR DELETE TO authenticated USING ((EXISTS ( SELECT 1
+   FROM public.leads l
+  WHERE ((l.id = lead_history.lead_id) AND (l.owner_id = ( SELECT auth.uid() AS uid))))));
+
+--
+-- Name: lead_history lead_history_insert_via_lead; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY lead_history_insert_via_lead ON public.lead_history FOR INSERT TO authenticated WITH CHECK (((owner_id = ( SELECT auth.uid() AS uid)) AND (EXISTS ( SELECT 1
+   FROM public.leads l
+  WHERE ((l.id = lead_history.lead_id) AND (l.owner_id = ( SELECT auth.uid() AS uid)))))));
+
+--
+-- Name: lead_history lead_history_select_via_lead; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY lead_history_select_via_lead ON public.lead_history FOR SELECT TO authenticated USING ((EXISTS ( SELECT 1
+   FROM public.leads l
+  WHERE ((l.id = lead_history.lead_id) AND (l.owner_id = ( SELECT auth.uid() AS uid))))));
+
+--
+-- Name: lead_history lead_history_update_via_lead; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY lead_history_update_via_lead ON public.lead_history FOR UPDATE TO authenticated USING ((EXISTS ( SELECT 1
+   FROM public.leads l
+  WHERE ((l.id = lead_history.lead_id) AND (l.owner_id = ( SELECT auth.uid() AS uid)))))) WITH CHECK (((owner_id = ( SELECT auth.uid() AS uid)) AND (EXISTS ( SELECT 1
+   FROM public.leads l
+  WHERE ((l.id = lead_history.lead_id) AND (l.owner_id = ( SELECT auth.uid() AS uid)))))));
+
+--
+-- Name: leads; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.leads ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: leads leads_delete_own; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY leads_delete_own ON public.leads FOR DELETE TO authenticated USING ((owner_id = ( SELECT auth.uid() AS uid)));
+
+--
+-- Name: leads leads_insert_own; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY leads_insert_own ON public.leads FOR INSERT TO authenticated WITH CHECK (((owner_id = ( SELECT auth.uid() AS uid)) AND ((rep_id IS NULL) OR (EXISTS ( SELECT 1
+   FROM public.reps r
+  WHERE ((r.id = leads.rep_id) AND (r.owner_id = ( SELECT auth.uid() AS uid))))))));
+
+--
+-- Name: leads leads_select_own; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY leads_select_own ON public.leads FOR SELECT TO authenticated USING ((owner_id = ( SELECT auth.uid() AS uid)));
+
+--
+-- Name: leads leads_update_own; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY leads_update_own ON public.leads FOR UPDATE TO authenticated USING ((owner_id = ( SELECT auth.uid() AS uid))) WITH CHECK (((owner_id = ( SELECT auth.uid() AS uid)) AND ((rep_id IS NULL) OR (EXISTS ( SELECT 1
+   FROM public.reps r
+  WHERE ((r.id = leads.rep_id) AND (r.owner_id = ( SELECT auth.uid() AS uid))))))));
+
+--
+-- Name: reps; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.reps ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: reps reps_delete_own; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY reps_delete_own ON public.reps FOR DELETE TO authenticated USING ((owner_id = ( SELECT auth.uid() AS uid)));
+
+--
+-- Name: reps reps_insert_own; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY reps_insert_own ON public.reps FOR INSERT TO authenticated WITH CHECK ((owner_id = ( SELECT auth.uid() AS uid)));
+
+--
+-- Name: reps reps_select_own; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY reps_select_own ON public.reps FOR SELECT TO authenticated USING ((owner_id = ( SELECT auth.uid() AS uid)));
+
+--
+-- Name: reps reps_update_own; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY reps_update_own ON public.reps FOR UPDATE TO authenticated USING ((owner_id = ( SELECT auth.uid() AS uid))) WITH CHECK ((owner_id = ( SELECT auth.uid() AS uid)));
+
+--
+-- Name: workspace_settings; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.workspace_settings ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: workspace_settings workspace_settings_delete_own; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY workspace_settings_delete_own ON public.workspace_settings FOR DELETE TO authenticated USING ((owner_id = ( SELECT auth.uid() AS uid)));
+
+--
+-- Name: workspace_settings workspace_settings_insert_own; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY workspace_settings_insert_own ON public.workspace_settings FOR INSERT TO authenticated WITH CHECK ((owner_id = ( SELECT auth.uid() AS uid)));
+
+--
+-- Name: workspace_settings workspace_settings_select_own; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY workspace_settings_select_own ON public.workspace_settings FOR SELECT TO authenticated USING ((owner_id = ( SELECT auth.uid() AS uid)));
+
+--
+-- Name: workspace_settings workspace_settings_update_own; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY workspace_settings_update_own ON public.workspace_settings FOR UPDATE TO authenticated USING ((owner_id = ( SELECT auth.uid() AS uid))) WITH CHECK ((owner_id = ( SELECT auth.uid() AS uid)));
+
+--
+-- PostgreSQL database dump complete
+--

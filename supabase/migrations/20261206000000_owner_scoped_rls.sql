@@ -4,10 +4,10 @@
 -- user (including anyone who could sign up, or sign in anonymously) could read and write every
 -- row. After it, a row is visible and writable only by the user who owns it.
 --
--- BEFORE YOU RUN THIS: replace the placeholder uuid in STEP 2 with your own user id
--- (Supabase dashboard -> Authentication -> Users -> click your user -> copy "User UID").
--- The migration refuses to run while the placeholder is still there, so it cannot silently
--- strand your existing data under a nonexistent owner.
+-- Existing data (upgrading a database that already has rows): STEP 2 hands every row to the user id in
+-- v_owner. It refuses to run if that id is not a real user, so it cannot silently strand your data
+-- under a nonexistent owner. On a fresh database there are no rows, STEP 2 does nothing, and v_owner
+-- is never checked.
 
 -- =====================================================================================
 -- STEP 1 — add owner_id (nullable for now so existing rows are allowed to exist)
@@ -30,6 +30,18 @@ declare
   -- Owner of all pre-existing data: jga.albano@gmail.com
   v_owner constant uuid := '1fef2bfd-05bb-455b-99a9-5cd0c41dbf73';
 begin
+  -- A fresh project has no rows to hand over, so there is nothing to backfill and no owner to check.
+  -- (This is what lets `supabase db push` build a new database from scratch.)
+  if not exists (
+    select 1 from (
+      select owner_id from reps union all select owner_id from leads union all select owner_id from events
+      union all select owner_id from lead_history union all select owner_id from hunter_settings
+      union all select owner_id from hunts
+    ) t where owner_id is null
+  ) then
+    return;
+  end if;
+
   if v_owner = '00000000-0000-0000-0000-000000000000' then
     raise exception 'Edit this migration first: put your own user id (Authentication -> Users -> User UID) in v_owner.';
   end if;

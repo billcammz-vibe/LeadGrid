@@ -6,7 +6,9 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "schema": "node scripts/build-schema.mjs",
+    "schema:check": "node scripts/build-schema.mjs --check"
   },
   "keywords": [
     "lead-generation",
@@ -19,6 +21,8 @@
   "license": "SEE LICENSE IN LICENSE",
   "type": "commonjs",
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.1",
+    "@electric-sql/pglite-tools": "^0.5.1",
     "eslint": "^9.39.5",
     "globals": "^17.7.0",
     "vite": "^8.1.3"

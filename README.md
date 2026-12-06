@@ -1,8 +1,9 @@
 # LeadGrid — local setup
 
-A client-finding pipeline: **Find** local businesses with a gap you can pitch (no website, a weak
-site, low rating, few reviews, odd status) via Google Places + PageSpeed Insights → **Enrich** and
-score them → **Engage** with AI-drafted outreach → **Track** them through the pipeline to won/lost.
+A client-finding pipeline: **Find** local businesses whose own reviews say customers can't get
+through (no reply, no answer, can't book) via Google Places → **Enrich** and score them →
+**Engage** with AI-drafted outreach → **Track** them through the pipeline to won/lost. **Client
+Hunter** also runs a multi-agent web search for businesses showing a public buying signal.
 
 Markup lives in `index.html`, styles in `styles.css`, app logic in ES modules under `src/`
 (entry: `src/main.js`), bundled by Vite. Data persists to Supabase (Postgres + Auth). The paid
@@ -19,10 +20,22 @@ npm run lint
 
 ### Supabase
 Project Settings → API for `VITE_SUPABASE_URL` + `VITE_SUPABASE_ANON_KEY` (anon key is public by
-design — every table is RLS-gated to "authenticated only"). Apply the schema with
-`supabase link --project-ref <ref>` then `supabase db push` (or paste `supabase/schema.sql` into
-the SQL editor). For local dev, create one confirmed Auth user and set `VITE_DEV_EMAIL` /
-`VITE_DEV_PASSWORD` so the app signs in silently and skips the login screen.
+design — every table is row-level-secured so a signed-in user only ever sees their own rows).
+For local dev, create one confirmed Auth user and set `VITE_DEV_EMAIL` / `VITE_DEV_PASSWORD` so the
+app signs in silently and skips the login screen.
+
+**Database setup — migrations are the source of truth.** `supabase/migrations/` is the full,
+ordered history of the database; every change goes in as a new migration file.
+
+- **New project (recommended):** `supabase link --project-ref <ref>` then `supabase db push`. This
+  builds the whole database from the migrations, and it is also how you apply any later change to
+  an existing project. Run migrations only this way — never paste them into the SQL editor one by one.
+- **New project, no CLI:** paste `supabase/schema.sql` into the SQL editor and run it once. It is
+  a *generated* snapshot of the end state (header says so) and must not be edited by hand. Don't
+  use it on a project that already has tables, and don't run it *and* `db push` on the same project.
+- **After adding a migration:** run `npm run schema` to regenerate `schema.sql` and commit both.
+  `npm run schema:check` fails if the snapshot is stale. The generator applies every migration to
+  an empty in-memory Postgres, so it also proves a fresh database builds cleanly.
 
 ### Google (server-side only — one key)
 In [console.cloud.google.com](https://console.cloud.google.com): create a project, **enable
@@ -91,6 +104,7 @@ for `npm run dev`). Set the same env vars in the Vercel project.
   `dashboard.js`, plus `router.js`, `data.js` (Supabase layer), `history.js` (activity log),
   `sb.js`, `helpers.js`, `icons.js`
 - `api/` — auth-gated proxies: `places-search.js`, `geocode.js`, `socials.js`, `generate-email.js`,
-  `site-audit.js`, `hunt.js`
+  `summarize-reviews.js`, `assistant.js`, `site-audit.js`, `hunt.js`
 - `server/` — the shared server-side code those handlers use (Places, Claude email drafting, Client Hunter, auth, caching). It lives outside `api/` on purpose: Vercel's Hobby plan allows 12 serverless functions and counts every `.js` file under `api/`
-- `supabase/` — `schema.sql` and incremental `migrations/`
+- `supabase/` — `migrations/` (source of truth) and `schema.sql` (generated snapshot, `npm run schema`)
+- `scripts/build-schema.mjs` — regenerates `supabase/schema.sql` from the migrations
