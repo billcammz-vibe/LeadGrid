@@ -8,6 +8,7 @@
 const { safeFetch } = require('./safeFetch');
 const { validate } = require('./schema');
 const { trackUsage } = require('./usage');
+const { cleanSender, complianceFooter, withFooter } = require('./compliance');
 const { strongModel, cheapModel } = require('./config');
 const Anthropic = require('@anthropic-ai/sdk');
 const AnthropicClient = Anthropic.default || Anthropic;
@@ -467,12 +468,17 @@ const words = (s) => String(s || '').trim().split(/\s+/).filter(Boolean).length;
 async function draftStage({ brief, leads }) {
   requireBrief(brief);
   if (!Array.isArray(leads) || !leads.length) return { drafts: [] };
+  // Identity + address + unsubscribe come from the saved brief and are appended in code after the model writes.
+  // Refuse before any paid call if they are missing.
+  const sender = cleanSender({ name: brief.senderName, company: brief.senderCompany, site: brief.senderSite, city: brief.senderCity, address: brief.senderAddress, unsubscribe: brief.unsubscribe });
+  complianceFooter(sender);
   const who = clip(brief.senderName, 80) || 'the user';
   const system =
     `Write a first outreach message for each lead, written as ${who}${brief.senderCompany ? ' of ' + clip(brief.senderCompany, 80) : ''}. ` +
     `For each: under 90 words, plain text, no markdown, no emoji, no hype. Mention the specific thing that was ` +
     `spotted (from the proof), offer ONE useful idea for free, and end with ONE easy question. No hard sell. ` +
-    `Never invent facts, numbers or claims — use only what is given. Do not claim results the brief does not state.\n` +
+    `Never invent facts, numbers or claims — use only what is given. Do not claim results the brief does not state. ` +
+    `Do not write a signature block, address, website or unsubscribe line: those are appended automatically after your text.\n` +
     `Return one message per lead id by calling the submit_drafts tool.`;
   const base = `${briefText(brief)}\n\n${packText(leads)}`;
   let drafts = [];
@@ -486,7 +492,8 @@ async function draftStage({ brief, leads }) {
     note = `\n\nYour last attempt had messages that were missing or 90+ words (${bad.map((d) => d.id).join(', ')}). ` +
       `Rewrite ALL of them so each is under 90 words.`;
   }
-  return { drafts: drafts.map((d) => ({ ...d, words: words(d.message) })) };
+  // `words` counts the message the model wrote; the footer is appended after the length check.
+  return { drafts: drafts.map((d) => ({ ...d, words: words(d.message), message: withFooter(d.message, sender) })) };
 }
 
 const STAGES = {

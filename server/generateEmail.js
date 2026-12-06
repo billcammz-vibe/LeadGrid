@@ -7,6 +7,7 @@ const Anthropic = require('@anthropic-ai/sdk');
 const AnthropicClient = Anthropic.default || Anthropic;
 const { validate } = require('./schema');
 const { trackUsage } = require('./usage');
+const { cleanSender, withFooter, complianceFooter } = require('./compliance');
 
 const { strongModel, DEFAULT_GAP_WEIGHTS, cleanGapWeights } = require('./config');
 const MODEL = () => strongModel('EMAIL_MODEL');
@@ -68,15 +69,15 @@ const ANGLES = {
 };
 
 // Who the email is from comes from the user's saved Client Hunter brief (the browser sends it with the
-// request). There is deliberately no built-in default: without a name and company we refuse rather
-// than sign an email as someone else. Only plain, length-capped strings are accepted.
+// request). There is deliberately no built-in default: without a name, company, mailing address and
+// unsubscribe contact we refuse (before any paid call) rather than send an unsigned or unidentifiable
+// email. The footer itself is built in code — see compliance.js.
 function senderFrom(sender) {
-  const clean = (v) => (typeof v === 'string' ? v.trim().slice(0, 80) : '');
-  const o = sender && typeof sender === 'object' ? sender : {};
-  const out = { name: clean(o.name), company: clean(o.company), site: clean(o.site), city: clean(o.city) };
+  const out = cleanSender(sender);
   if (!out.name || !out.company) {
     throw Object.assign(new Error('Add your name and company first — Client Hunter → the "Your name / Company" fields — so emails are signed correctly.'), { status: 400 });
   }
+  complianceFooter(out); // throws a 400 that lists any missing address / unsubscribe contact
   return out;
 }
 
@@ -122,7 +123,8 @@ async function generateEmailDraft({ lead, variant = 0, sender, gapWeights } = {}
     `- Make exactly one ask: either a quick 10-minute call this week OR a free mockup — never both.\n` +
     `- Never invent facts, names, numbers, or claims. Use only what is given below.\n` +
     `- No "I hope this email finds you well", no hype words ("game-changer", "revolutionary"), no emoji.\n` +
-    `- Sign off exactly as:\n${[SENDER_.name, SENDER_.company, SENDER_.site].filter(Boolean).join('\n')}\n\n` +
+    `- Sign off with just this name on its own line, after "Best,": ${SENDER_.name}\n` +
+    `- Do NOT write an address, phone number, website, company footer or unsubscribe line: those are added automatically after your text.\n\n` +
     `ANGLE FOR THIS LEAD:\n${angle}\n\n` +
     `Return the email by calling the write_email tool: the subject line in "subject" and the email ` +
     `body (including the sign-off) in "body".`;
@@ -169,7 +171,7 @@ async function generateEmailDraft({ lead, variant = 0, sender, gapWeights } = {}
   }
 
   const subject = result.subject.trim().slice(0, 200);
-  const body = result.body.trim();
+  const body = withFooter(result.body, SENDER_); // identity, mailing address and unsubscribe line, from settings
 
   return { subject, body, angle: angleKey, model: MODEL() };
 }

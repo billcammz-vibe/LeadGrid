@@ -2,7 +2,7 @@
 import {$,leadById,repById,pill,scorePill,gapChips,esc,escAttr,safeHref,timeAgo} from './helpers.js';
 import {STAGES,SETTINGS} from './state.js';
 import {ic} from './icons.js';
-import {aiScaffold,renderAI,setCurLead,regenEmail,refreshReviewSummary,sendGmail,sendDefault,copyEmail} from './outreach.js';
+import {aiScaffold,renderAI,setCurLead,regenEmail,refreshReviewSummary,sendGmail,sendDefault,copyEmail,checkEmailFooter} from './outreach.js';
 import {deleteLead,auditLeadSite,setStage,saveLeadNotes,saveLeadNextAction,saveLeadValue,pickLeadPackage} from './data.js';
 import {delegate} from './actions.js';
 import {historyFor,HISTORY_KINDS} from './history.js';
@@ -113,6 +113,7 @@ delegate($('#drawer'),{
   'send-default':()=>sendDefault(),
   'copy-email':()=>copyEmail(),
 });
+delegate($('#drawer'),{'check-footer':()=>checkEmailFooter()},'input','on-input');
 delegate($('#drawer'),{'save-notes':({id})=>saveLeadNotes(id),'save-next':({id})=>saveLeadNextAction(id)},'focusout','on-focusout');
 delegate($('#drawer'),{'save-next':({id})=>saveLeadNextAction(id),'pick-package':({id})=>pickLeadPackage(id),'save-value':({id})=>saveLeadValue(id)},'change','on-change');
 delegate($('#confirmModal'),{'close-confirm':()=>closeConfirm(),'do-confirm':()=>doConfirm()});

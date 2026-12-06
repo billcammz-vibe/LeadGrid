@@ -7,6 +7,7 @@
 // reloaded. This module has no side effects on import, so builds without VITE_DEMO_MODE drop it.
 import * as F from './fixtures.mjs';
 import { huntStage } from './hunt.js';
+import { demoFooter } from './footer.js';
 
 const clone = (v) => (v === undefined ? v : JSON.parse(JSON.stringify(v)));
 const sleep = (ms) => (ms > 0 ? new Promise((r) => setTimeout(r, ms)) : Promise.resolve());
@@ -156,10 +157,9 @@ function emailFor(body) {
   const name = plain(l.name) || 'your business', v = Number(body.variant) || 0;
   const hook = (l.complaints && l.complaints[0]) ? `a recent review says "${String(l.complaints[0]).slice(0, 90).replace(/\s+\S*$/, '')}…"` : (l.gapSummary || 'a small gap on your website');
   const subjects = [`A quick idea for ${name}`, `Booking at ${name}`, `One thing I noticed about ${name}`];
-  const sign = [s.name, [s.company, s.city].filter(Boolean).join(' · ')].filter(Boolean).join('\n') || 'Alex Morgan\nSample Studio · Toronto';
   return {
     subject: subjects[v % 3],
-    body: `Hi there,\n\nI was reading about ${name} and noticed ${hook}.\n\nOne small idea: a mobile-friendly booking page linked from your Google profile, so people can book without calling. I'm happy to mock one up for free so you can see it.\n\nWould it be useful if I sent that over?\n\n${sign}`,
+    body: `Hi there,\n\nI was reading about ${name} and noticed ${hook}.\n\nOne small idea: a mobile-friendly booking page linked from your Google profile, so people can book without calling. I'm happy to mock one up for free so you can see it.\n\nWould it be useful if I sent that over?\n\nBest,\n${s.name || 'Alex Morgan'}\n\n${demoFooter(s)}`,
     angle: 'unanswered', model: 'demo',
   };
 }

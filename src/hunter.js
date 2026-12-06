@@ -21,6 +21,7 @@ const DEFAULT_BRIEF={
   area:'Toronto, ON',
   proof:'',
   senderName:'',senderCompany:'',senderSite:'',senderCity:'', // your sign-off — saved with the brief (no built-in default)
+  senderAddress:'',unsubscribe:'', // mailing address + unsubscribe email/link: appended to every generated message (server/compliance.js)
 };
 const H={brief:{...DEFAULT_BRIEF},run:null,history:[],historyLoaded:false};
 
@@ -35,10 +36,10 @@ export async function loadHunterBrief(){
   }
 }
 // Who outreach emails are from — comes from the saved brief (see server/generateEmail.js).
-export const hunterSender=()=>({name:H.brief.senderName,company:H.brief.senderCompany,site:H.brief.senderSite,city:H.brief.senderCity});
+export const hunterSender=()=>({name:H.brief.senderName,company:H.brief.senderCompany,site:H.brief.senderSite,city:H.brief.senderCity,address:H.brief.senderAddress,unsubscribe:H.brief.unsubscribe});
 
 const FIELDS={offer:'hb-offer',price:'hb-price',idealClient:'hb-ideal',area:'hb-area',proof:'hb-proof',
-  senderName:'hb-name',senderCompany:'hb-company',senderSite:'hb-site',senderCity:'hb-city'};
+  senderName:'hb-name',senderCompany:'hb-company',senderSite:'hb-site',senderCity:'hb-city',senderAddress:'hb-address',unsubscribe:'hb-unsub'};
 function readBrief(){
   const b={...H.brief};
   Object.entries(FIELDS).forEach(([k,id])=>{const el=document.getElementById(id);if(el)b[k]=el.value.trim();});
@@ -71,6 +72,7 @@ const REMOVAL_LABEL={
   cant_afford:"it clearly couldn't afford your price",
   unverifiable:"the proof link couldn't be opened to check",
 };
+export const COMPLIANCE_NOTE='You are responsible for complying with anti-spam law (for example CASL if you or the recipient are in Canada): LeadGrid does not check consent or exemptions for you.';
 const CANCEL=new Error('Hunt stopped');
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const host=u=>{try{return new URL(u).host.replace(/^www\./,'');}catch{return u||'';}};
@@ -125,7 +127,10 @@ function newRun(){
 export async function startHunt(){
   if(H.run&&H.run.running)return;
   const brief=readBrief(); H.brief=brief;
-  const need=[['offer','your offer'],['price','a rough price range'],['idealClient','your ideal client'],['area','an area']].filter(([k])=>!brief[k]);
+  // The first messages end with your identity, mailing address and an unsubscribe line, so those are needed up front
+  // (otherwise the draft stage would refuse after the whole hunt had been paid for).
+  const need=[['offer','your offer'],['price','a rough price range'],['idealClient','your ideal client'],['area','an area'],
+    ['senderName','your name'],['senderCompany','your business name'],['senderAddress','your mailing address'],['unsubscribe','an unsubscribe email or link']].filter(([k])=>!brief[k]);
   if(need.length){dbError('Before hunting, fill in: '+need.map(n=>n[1]).join(', ')+'.');return;}
   saveHunterBrief();
   const r=H.run=newRun(); paint();
@@ -319,6 +324,7 @@ async function runDrafts(r,brief){
 export async function redraft(){
   const r=H.run; if(!r||r.running||!r.top.length)return;
   r.running=true; r.draftError=''; r.step='Drafting the first messages…'; paint();
+  H.brief=readBrief(); // pick up sender details filled in after the hunt
   await runDrafts(r,H.brief); r.running=false; r.step=''; paint();
   if(r.id)sb.from('hunts').update({cost:r.cost,cost_unpriced:r.unpriced}).eq('id',r.id).then(()=>{},()=>{}); // the redraft cost money too
 }
@@ -388,9 +394,10 @@ export function renderHunter(){
       <div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:12px">
         ${inp('hb-proof','Proof (optional)',b.proof,'One past result or example of your work',true)}
       </div>
-      <details style="margin-bottom:14px"><summary style="cursor:pointer;color:var(--muted);font-size:12.5px">Who messages and emails are written as</summary>
-        <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:10px">${inp('hb-name','Your name',b.senderName)}${inp('hb-company','Company',b.senderCompany)}${inp('hb-site','Website',b.senderSite)}${inp('hb-city','City',b.senderCity)}</div>
-        <div style="color:var(--dim);font-size:12px;margin-top:8px">Also used to sign the outreach emails drafted from the CRM drawer.</div>
+      <details style="margin-bottom:14px"${(!b.senderName||!b.senderCompany||!b.senderAddress||!b.unsubscribe)?' open':''}><summary style="cursor:pointer;color:var(--muted);font-size:12.5px">Who messages and emails are written as</summary>
+        <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:10px">${inp('hb-name','Your name',b.senderName)}${inp('hb-company','Business name',b.senderCompany)}${inp('hb-site','Website',b.senderSite)}${inp('hb-city','City',b.senderCity)}</div>
+        <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:12px">${inp('hb-address','Mailing address',b.senderAddress,'Street, city, province, postal code',true)}${inp('hb-unsub','Unsubscribe email or link',b.unsubscribe,'you@yourdomain.com or https://…',true)}</div>
+        <div style="color:var(--dim);font-size:12px;margin-top:8px">Every generated message — here and in the CRM drawer — ends with your name, business, mailing address and an unsubscribe line built from these fields. LeadGrid does not process unsubscribes: you must honour them yourself. ${COMPLIANCE_NOTE}</div>
       </details>
       <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
         <button class="btn" id="hunt-go" data-action="start-hunt">${ic('search','#fff')} Start hunt</button>
@@ -461,7 +468,8 @@ function renderTop(r){
       <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">
         ${d?`<button class="btn ghost" id="hcopy-${i}" data-action="copy-message" data-id="${i}">Copy message</button>`:''}
         ${added?'<span style="color:var(--won);font-size:12px;font-weight:600;align-self:center">✓ In CRM</span>':`<button class="btn" id="hadd-${i}" data-action="add-hunter-lead" data-id="${i}">${ic('plus','#fff')} Add to CRM</button>`}
-      </div></div></div>`;
+      </div>
+      ${d?`<div class="compnote">${esc(COMPLIANCE_NOTE)}</div>`:''}</div></div>`;
   }).join('');
   const dis=r.disagreement.length?`<div class="card" style="margin-bottom:16px;border-color:rgba(245,165,36,.45)"><h3>Not everyone agreed</h3><div style="color:var(--muted);font-size:12.5px;margin-bottom:8px">The final check did not end unanimous. Here is every “no”, unedited:</div>${r.disagreement.map(n=>`<div style="font-size:13px;margin-bottom:8px"><b>${esc(n.label)}</b> on <b>${esc(n.leadName)}</b>: ${esc(n.reason)}${n.ruling?`<div style="color:var(--dim);font-size:12px">Teardown: ${esc(n.ruling)}</div>`:''}</div>`).join('')}</div>`:'';
   return `<div class="viewhead" style="margin:4px 2px 10px"><div class="t" style="font-size:18px">Your top ${r.top.length}</div></div>${dis}${cards}

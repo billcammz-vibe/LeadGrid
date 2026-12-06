@@ -7,7 +7,7 @@ import {stageOf,SETTINGS} from './state.js';
 import {sb,apiFetch,dbError} from './sb.js';
 import {addHistory} from './history.js';
 import {ic} from './icons.js';
-import {hunterSender} from './hunter.js';
+import {hunterSender,COMPLIANCE_NOTE} from './hunter.js';
 
 let curLead=null, emailVariant=0;
 export const setCurLead=v=>{curLead=v;};
@@ -149,12 +149,14 @@ function renderEmailBox(l,subject,body,angle,model,error){
     <div class="emailbox">
       <div class="emrow"><span class="emlbl">To</span><span class="emto">${l.email?esc(l.email):'<span style="color:var(--dim)">no email yet — add it in Gmail</span>'}</span></div>
       <input id="ai-subj" class="emsubj" value="${escAttr(subject)}">
-      <textarea id="ai-body" class="embody" rows="12">${esc(body)}</textarea>
+      <textarea id="ai-body" class="embody" rows="17" data-on-input="check-footer">${esc(body)}</textarea>
       <div class="emacts">
         <button class="btn" data-action="send-gmail">${ic('mail','#fff',15)} Open in Gmail</button>
         <button class="btn ghost" data-action="send-default">${ic('mail')} Default mail</button>
         <button class="btn ghost" id="copybtn" data-action="copy-email">Copy</button>
       </div>
+      <div class="compwarn" id="ai-compwarn" style="display:none"></div>
+      <div class="compnote">${esc(COMPLIANCE_NOTE)}</div>
       <div class="enrichnote" style="margin-top:2px">${note}</div>
     </div>`;
 }
@@ -162,7 +164,19 @@ function renderEmailBox(l,subject,body,angle,model,error){
 export function regenEmail(){ emailVariant++; loadEmail(leadById(curLead)); }
 
 function emailFields(){const l=leadById(curLead);return {to:l.email||'',su:($('#ai-subj')||{}).value||'',body:($('#ai-body')||{}).value||''};}
-function logOutreach(how){const su=($('#ai-subj')||{}).value||'';if(curLead)addHistory(curLead,'email_drafted',how+(su?' — “'+su+'”':''),{});}
+// The generated footer (name, address, unsubscribe line) is editable text. If it has been deleted or changed
+// so the saved address / unsubscribe contact no longer appears, say so right above the send buttons.
+// This warns; it does not block, and it cannot tell whether the message is otherwise compliant.
+function footerCheck(body){
+  const s=hunterSender(), missing=[];
+  if(!s.address||!body.includes(s.address))missing.push('your mailing address');
+  if(!s.unsubscribe||!body.includes(s.unsubscribe))missing.push('the unsubscribe line');
+  const w=$('#ai-compwarn'); if(!w)return;
+  w.style.display=missing.length?'block':'none';
+  w.textContent=missing.length?'This message no longer contains '+missing.join(' or ')+'. Anti-spam rules such as CASL generally require sender identification and an unsubscribe mechanism — put it back before sending.':'';
+}
+export function checkEmailFooter(){footerCheck(($('#ai-body')||{}).value||'');}
+function logOutreach(how){footerCheck(($('#ai-body')||{}).value||'');const su=($('#ai-subj')||{}).value||'';if(curLead)addHistory(curLead,'email_drafted',how+(su?' — “'+su+'”':''),{});}
 export function sendGmail(){const{to,su,body}=emailFields();logOutreach('Opened outreach in Gmail');window.open('https://mail.google.com/mail/?view=cm&fs=1&to='+encodeURIComponent(to)+'&su='+encodeURIComponent(su)+'&body='+encodeURIComponent(body),'_blank');}
 export function sendDefault(){const{to,su,body}=emailFields();logOutreach('Opened outreach in mail app');window.location.href='mailto:'+encodeURIComponent(to)+'?subject='+encodeURIComponent(su)+'&body='+encodeURIComponent(body);}
 export function copyEmail(){const{su,body}=emailFields();const txt=su+'\n\n'+body;(navigator.clipboard?navigator.clipboard.writeText(txt):Promise.reject()).then(()=>{const b=$('#copybtn');if(b){b.textContent='Copied ✓';setTimeout(()=>b.textContent='Copy',1400);}logOutreach('Copied outreach email');}).catch(()=>{const t=$('#ai-body');if(t){t.focus();t.select();document.execCommand&&document.execCommand('copy');}});}
