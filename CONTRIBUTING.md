@@ -26,3 +26,4 @@ npm run build
 - **Server code** that fetches a user-supplied URL must go through `server/safeFetch.js`. Paid API routes must call `rateLimit` and `requireAuth`.
 - **Claude output** is read through forced tool use + a schema, not regex over text. Model names come from env vars (`server/config.js`), never literals.
 - **Secrets** stay out of the repo: `.env.local` is gitignored, `.env.example` lists every variable.
+- **API handlers** are wrapped in `observed('<route>', …)` from `server/observe.js`; set `req.obs.userId` after auth and call `req.obs.fail(err)` for 5xx. Never log or report request bodies, lead data or error messages (the logger and Sentry scrubbers are allow-lists on purpose; `tests/observe.test.js` checks what really goes over the wire).

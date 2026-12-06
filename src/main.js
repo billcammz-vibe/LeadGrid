@@ -1,6 +1,7 @@
 // Entry point. Sets up the app-shell event listeners, icon placeholders, and the Supabase auth gate
 // that boots the app. Events are delegated (see actions.js) — markup carries data-action attributes,
 // not inline handlers, so nothing needs to be exposed on `window`.
+import {initObservability,setObservedUser} from './observe.js';
 import {$} from './helpers.js';
 import {delegate} from './actions.js';
 import {ic} from './icons.js';
@@ -12,6 +13,8 @@ import {loadSettings} from './settings.js';
 import {openLead} from './drawer.js';
 import {openAI,closeAI,aiSend} from './assistant.js';
 import {loadHunterBrief} from './hunter.js';
+
+initObservability(); // no-op unless VITE_SENTRY_DSN is set
 
 /* ---- sidebar collapse (desktop) ---- */
 // When collapsed, the sidebar shrinks to an icon-only rail; the label text is moved to each nav
@@ -106,6 +109,7 @@ let _appReady=false;
 sb.auth.onAuthStateChange(async(event,session)=>{
   if(session&&session.user){
     updateSidebarIdentity(session.user);
+    setObservedUser(session.user.id);
     if(_appReady)return;                // ignore token-refresh events once already booted
     _appReady=true;
     hideLogin();
@@ -115,6 +119,7 @@ sb.auth.onAuthStateChange(async(event,session)=>{
     renderRepFilter();
     go('dashboard');
   }else{
+    setObservedUser(null);
     _appReady=false;
     LEADS.length=0;REPS.length=0;EVENTS.length=0;
     $('#loginEmail').value='';$('#loginPassword').value='';
