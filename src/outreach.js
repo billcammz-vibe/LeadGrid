@@ -52,14 +52,19 @@ export function aiScaffold(){return `
   <div class="dsec"><div class="aihead"><div class="st">Outreach email <span class="aibadge">${ic('spark','#fff',10)} Claude</span></div><button class="ai-regen" onclick="regenEmail()">${ic('spark','#4D9FFF',13)} Regenerate</button></div>
     <div id="ai-email"></div></div>`;
 }
+const stars=n=>Math.max(0,Math.min(5,Math.round(+n||0)));
+// The "what their reviews say" block. Review text/authors come straight from Google, so everything is escaped.
+function reviewBlock(l,a,withSamples){
+  return `<div class="aitext">${esc(a.review.text)}</div>
+    <div class="themechips">${a.review.pros.map(p=>`<span class="tchip pro">+ ${esc(p)}</span>`).join('')}${a.review.cons.map(c=>`<span class="tchip con">− ${esc(c)}</span>`).join('')}</div>
+    ${withSamples&&a.review.samples&&a.review.samples.length?`<div class="revlist"><div class="revlist-h">Recent reviews <span>${esc(l.reviewCount)} total</span></div>${a.review.samples.slice(0,3).map(rw=>`<div class="revcard"><div class="revtop"><b>${esc(rw.author)}</b><span class="revstars">${'★'.repeat(stars(rw.rating))}${'☆'.repeat(5-stars(rw.rating))}</span><time>${esc(rw.time)}</time></div><p>${esc(rw.text)}</p></div>`).join('')}</div>`:''}`;
+}
 function skel(n){return '<div class="ai-skel">'+Array.from({length:n}).map(()=>'<span></span>').join('')+'</div>';}
 
 export function renderAI(l,seed){
   const a=genAI(l,seed);
   const why=$('#ai-why'); if(why)why.textContent=a.why;
-  const rv=$('#ai-review'); if(rv)rv.innerHTML=`<div class="aitext">${a.review.text}</div>
-    <div class="themechips">${a.review.pros.map(p=>`<span class="tchip pro">+ ${p}</span>`).join('')}${a.review.cons.map(c=>`<span class="tchip con">− ${c}</span>`).join('')}</div>
-    ${a.review.samples&&a.review.samples.length?`<div class="revlist"><div class="revlist-h">Recent reviews <span>${l.reviewCount} total</span></div>${a.review.samples.slice(0,3).map(rw=>`<div class="revcard"><div class="revtop"><b>${rw.author}</b><span class="revstars">${'★'.repeat(rw.rating)}${'☆'.repeat(5-rw.rating)}</span><time>${rw.time}</time></div><p>${rw.text}</p></div>`).join('')}</div>`:''}`;
+  const rv=$('#ai-review'); if(rv)rv.innerHTML=reviewBlock(l,a,true);
   emailVariant=0;
   loadEmail(l);
 }
@@ -112,8 +117,7 @@ export function regenAI(){
   setTimeout(()=>{
     const a=genAI(l,aiSeed);
     const why=$('#ai-why'); if(why)why.textContent=a.why;
-    const rv=$('#ai-review'); if(rv)rv.innerHTML=`<div class="aitext">${a.review.text}</div>
-      <div class="themechips">${a.review.pros.map(p=>`<span class="tchip pro">+ ${p}</span>`).join('')}${a.review.cons.map(c=>`<span class="tchip con">− ${c}</span>`).join('')}</div>`;
+    const rv=$('#ai-review'); if(rv)rv.innerHTML=reviewBlock(l,a,false);
   },500);
 }
 export function regenEmail(){ emailVariant++; loadEmail(leadById(curLead)); }

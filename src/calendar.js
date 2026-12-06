@@ -1,5 +1,5 @@
 // Calendar view: weekly meeting grid + the meeting editor modal.
-import {$,leadById,repById} from './helpers.js';
+import {$,leadById,repById,esc,escAttr,jsArg,safeColor} from './helpers.js';
 import {EVENTS,LEADS,REPS,state} from './state.js';
 import {ic} from './icons.js';
 import {sb,dbError} from './sb.js';
@@ -30,9 +30,9 @@ export function renderCal(){
       const evHtml=dayEvents.map(e=>{
         const l=leadById(e.leadId),r=repById(e.repId);
         if(!l||!r)return'';
-        return`<div class="ev" style="background:${r.color}" onclick="openLead('${e.leadId}')">
-          <button class="evdel" onclick="event.stopPropagation();askDeleteMeeting('${e.id}')" title="Delete meeting">${ic('x','',10)}</button>
-          ${e.type}<small>${l.name}</small></div>`;
+        return`<div class="ev" style="background:${safeColor(r.color)}" onclick="openLead(${jsArg(e.leadId)})">
+          <button class="evdel" onclick="event.stopPropagation();askDeleteMeeting(${jsArg(e.id)})" title="Delete meeting">${ic('x','',10)}</button>
+          ${esc(e.type)}<small>${esc(l.name)}</small></div>`;
       }).join('');
       cells+=`<div class="cell">${evHtml}</div>`;
     });
@@ -51,8 +51,8 @@ export function openMeetingModal(){
   const open=LEADS.filter(l=>!['won','lost'].includes(l.stage));
   if(!open.length){dbError('Add a lead before scheduling a meeting.');return;}
   if(!REPS.length){dbError('Add a rep before scheduling a meeting — see the Reps tab.');return;}
-  $('#meetLead').innerHTML=open.map(l=>`<option value="${l.id}">${l.name}</option>`).join('');
-  $('#meetRep').innerHTML=REPS.map(r=>`<option value="${r.id}">${r.name}</option>`).join('');
+  $('#meetLead').innerHTML=open.map(l=>`<option value="${escAttr(l.id)}">${esc(l.name)}</option>`).join('');
+  $('#meetRep').innerHTML=REPS.map(r=>`<option value="${escAttr(r.id)}">${esc(r.name)}</option>`).join('');
   $('#meetHour').innerHTML=[9,10,11,12,13,14,15,16].map(h=>`<option value="${h}">${h}:00</option>`).join('');
   $('#meetDate').value=new Date().toISOString().slice(0,10);
   $('#meetModalError').style.display='none';

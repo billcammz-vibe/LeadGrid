@@ -3,7 +3,7 @@
 //   8 scouts search the live web -> the Teardown opens every proof link and removes weak leads ->
 //   3 judges score survivors -> all 12 vote alone -> all 12 final-check -> drafts for the top 3.
 // Nothing is ever sent: results are drafts the user copies. Winners can be added to the CRM.
-import {$,esc,escAttr,hash} from './helpers.js';
+import {$,esc,escAttr,jsArg,safeHref,hash} from './helpers.js';
 import {ic} from './icons.js';
 import {LEADS,addedProspects} from './state.js';
 import {sb,apiFetch,dbError} from './sb.js';
@@ -70,7 +70,6 @@ const REMOVAL_LABEL={
 };
 const CANCEL=new Error('Hunt stopped');
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-const safeHref=u=>/^https?:\/\//i.test(u||'')?u:'';
 const host=u=>{try{return new URL(u).host.replace(/^www\./,'');}catch{return u||'';}};
 const leadKey=l=>host(l.link)+'|'+(()=>{try{return new URL(l.link).pathname.replace(/\/+$/,'');}catch{return '';}})();
 const nameKey=l=>(l.name||'').toLowerCase().replace(/[^a-z0-9]+/g,'');
@@ -405,11 +404,11 @@ function paint(){
 function paintHistory(){
   const el=$('#hunterhistory'); if(!el)return;
   if(!H.history.length){el.innerHTML='';return;}
-  el.innerHTML=`<div class="card" style="margin-top:16px"><h3>Past hunts</h3>${H.history.map(h=>`<div class="hrow" onclick="openHunt('${h.id}')"><span class="mono" style="color:var(--dim);font-size:12px;white-space:nowrap">${new Date(h.created_at).toLocaleString([], {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})}</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(h.summary||'')}</span><span style="color:var(--blue-2);font-size:12px">Open</span></div>`).join('')}</div>`;
+  el.innerHTML=`<div class="card" style="margin-top:16px"><h3>Past hunts</h3>${H.history.map(h=>`<div class="hrow" onclick="openHunt(${jsArg(h.id)})"><span class="mono" style="color:var(--dim);font-size:12px;white-space:nowrap">${new Date(h.created_at).toLocaleString([], {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})}</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(h.summary||'')}</span><span style="color:var(--blue-2);font-size:12px">Open</span></div>`).join('')}</div>`;
 }
 
 const dot=s=>s==='done'?'✓':s==='run'?'…':s==='fail'?'✕':'·';
-const chip=(label,s,extra)=>`<span class="hchip ${s}" title="${escAttr(extra||'')}">${dot(s)} ${esc(label)}${extra&&s==='done'?` <b>${esc(extra)}</b>`:''}</span>`;
+const chip=(label,s,extra)=>`<span class="hchip ${escAttr(s)}" title="${escAttr(extra||'')}">${dot(s)} ${esc(label)}${extra&&s==='done'?` <b>${esc(extra)}</b>`:''}</span>`;
 
 function renderRun(r){
   const live=r.running;
@@ -443,9 +442,9 @@ function renderTop(r){
       <div style="display:flex;gap:10px;align-items:baseline;flex-wrap:wrap"><b style="font-family:var(--disp);font-size:16px">${esc(l.name)}</b><a href="${escAttr(safeHref(l.link))}" target="_blank" rel="noopener" style="font-size:12px">${esc(host(l.link))} ${ic('ext','#4D9FFF',12)}</a></div>
       <div class="hrow2"><span class="hk">Why they'll pay</span>${esc(l.need)}</div>
       <div class="hrow2"><span class="hk">Proof</span><ul class="hlist">${l.proof.map(p=>`<li><a href="${escAttr(safeHref(p.url))}" target="_blank" rel="noopener">${esc(host(p.url))}</a> — ${esc(p.shows)} <span style="color:var(--dim)">(${esc(p.date||'undated')})</span></li>`).join('')}</ul></div>
-      <div class="hrow2"><span class="hk">Vote</span>${l.points} points · ${l.yes} of ${l.of} said yes${l.scores?` · judges: ${JUDGES.filter(j=>l.scores[j.id]!=null).map(j=>`${j.name} ${l.scores[j.id]}`).join(', ')}`:''}</div>
+      <div class="hrow2"><span class="hk">Vote</span>${esc(l.points)} points · ${esc(l.yes)} of ${esc(l.of)} said yes${l.scores?` · judges: ${JUDGES.filter(j=>l.scores[j.id]!=null).map(j=>`${j.name} ${esc(l.scores[j.id])}`).join(', ')}`:''}</div>
       <div class="hrow2"><span class="hk">Contact</span>${contactHtml(l.contact)}</div>
-      <div class="hrow2"><span class="hk">First message</span>${d?`<div class="hmsg">${esc(d.message)}</div><div style="color:var(--dim);font-size:11.5px;margin-top:4px">${d.words} words · draft only — you send it</div>`:`<span style="color:var(--dim)">${r.draftError?`Drafting failed (${esc(r.draftError)}) — <a style="cursor:pointer" onclick="redraft()">retry</a>`:'No draft yet.'}</span>`}</div>
+      <div class="hrow2"><span class="hk">First message</span>${d?`<div class="hmsg">${esc(d.message)}</div><div style="color:var(--dim);font-size:11.5px;margin-top:4px">${esc(d.words)} words · draft only — you send it</div>`:`<span style="color:var(--dim)">${r.draftError?`Drafting failed (${esc(r.draftError)}) — <a style="cursor:pointer" onclick="redraft()">retry</a>`:'No draft yet.'}</span>`}</div>
       <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">
         ${d?`<button class="btn ghost" id="hcopy-${i}" onclick="copyHunterMessage(${i})">Copy message</button>`:''}
         ${added?'<span style="color:var(--won);font-size:12px;font-weight:600;align-self:center">✓ In CRM</span>':`<button class="btn" id="hadd-${i}" onclick="addHunterLead(${i})">${ic('plus','#fff')} Add to CRM</button>`}

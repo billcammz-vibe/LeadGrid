@@ -1,5 +1,5 @@
 // View router + the two bits of chrome that every view touches (CRM count badge, rep filter).
-import {$} from './helpers.js';
+import {$,esc,escAttr} from './helpers.js';
 import {state,LEADS,REPS} from './state.js';
 import {renderDash} from './dashboard.js';
 import {renderCRM} from './crm.js';
@@ -20,7 +20,7 @@ export function updateBadges(){$('#nb-crm').textContent=LEADS.length;}
 
 export function renderRepFilter(){
   const sel=$('#repfilter'), keep=sel.value;
-  sel.innerHTML='<option value="all">All reps</option>'+REPS.map(r=>`<option value="${r.id}">${r.name}</option>`).join('');
+  sel.innerHTML='<option value="all">All reps</option>'+REPS.map(r=>`<option value="${escAttr(r.id)}">${esc(r.name)}</option>`).join('');
   sel.value=REPS.some(r=>r.id===keep)?keep:'all';
   if(sel.value!==keep){state.rep=sel.value;}
 }

@@ -1,12 +1,27 @@
 // Formatting, DOM, scoring, and business-shape helpers shared across feature modules.
+//
+// ESCAPING RULE: anything that came from Google, Tavily, Claude or the database (business names,
+// cities, categories, reviews, notes, URLs, ids — even numbers read back from JSON columns) goes
+// through esc() before it reaches innerHTML, through escAttr() inside an HTML attribute, and
+// through jsArg() inside an inline on*="..." handler (escAttr alone is NOT enough there: the
+// browser decodes the attribute before running it as JS, so an escaped quote comes back as a real
+// quote). URLs also go through safeHref(), colours through safeColor(). Only static strings
+// written in this repo may be interpolated raw.
 import {ic} from './icons.js';
 import {stageOf,LEADS,REPS,POOL,livePool,state,gapOf} from './state.js';
 
 export const $=s=>document.querySelector(s);
-export const money=n=>'$'+n.toLocaleString();
+export const money=n=>'$'+(Number(n)||0).toLocaleString();
 export const cap=s=>s?s[0].toUpperCase()+s.slice(1):s;
-export const esc=s=>(''+(s??'')).replace(/&/g,'&amp;').replace(/</g,'&lt;');
+export const esc=s=>(''+(s??'')).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/'/g,'&#39;');
 export const escAttr=s=>esc(s).replace(/"/g,'&quot;');
+// A value as a JS string literal for an inline handler: onclick="openLead(${jsArg(id)})".
+// JSON.stringify makes it a safe JS string; escAttr then makes that safe inside the HTML attribute.
+export const jsArg=s=>escAttr(JSON.stringify(String(s??'')));
+// Only http(s) URLs may become an href/src (blocks javascript:, data:, etc.). '' when unsafe.
+export const safeHref=u=>/^https?:\/\//i.test(String(u||''))?String(u):'';
+// Only a plain #hex colour may be placed in a style="" attribute; anything else falls back to grey.
+export const safeColor=c=>/^#[0-9a-f]{3,8}$/i.test(String(c||''))?String(c):'#7C8AA0';
 export function timeAgo(dateStr){
   if(!dateStr)return'';
   const mins=Math.floor((Date.now()-new Date(dateStr).getTime())/60000);
@@ -21,7 +36,7 @@ export const repById=id=>REPS.find(r=>r.id===id);
 export const visibleLeads=()=>state.rep==='all'?LEADS:LEADS.filter(l=>l.rep===state.rep);
 export const prospectById=id=>POOL.find(p=>p.id===id)||livePool.find(p=>p.id===id);
 export function pill(stageId){const s=stageOf(stageId);return '<span class="pill" style="background:'+s.color+'1a;color:'+s.color+'"><span class="d" style="background:'+s.color+'"></span>'+s.name+'</span>';}
-export function repAv(id){const r=repById(id);return r?'<span class="repav" style="background:'+r.color+'" title="'+r.name+'">'+r.init+'</span>':'—';}
+export function repAv(id){const r=repById(id);return r?'<span class="repav" style="background:'+safeColor(r.color)+'" title="'+escAttr(r.name)+'">'+esc(r.init)+'</span>':'—';}
 export function scoreColor(s){return s>=75?'#22C55E':s>=58?'#4D9FFF':s>=45?'#F5A524':'#EF4444';}
 
 /* ---- gap detection + lead scoring ---- */
@@ -93,13 +108,13 @@ export function gapChips(b){
   const gaps=b.gaps||[];
   if(!gaps.length)return '<span style="color:var(--dim)">—</span>';
   return `<div class="gapchips">${gaps.map(g=>{const c=(gapOf(g.type)||{}).color||'#94A6BF';
-    return `<span class="pill" style="background:${c}1a;color:${c};font-size:11px"><span class="d" style="background:${c}"></span>${g.tag}</span>`;}).join('')}</div>`;
+    return `<span class="pill" style="background:${c}1a;color:${c};font-size:11px"><span class="d" style="background:${c}"></span>${esc(g.tag)}</span>`;}).join('')}</div>`;
 }
-export function scorePill(s){const c=scoreColor(s);return `<span class="scorepill"><span class="sbar"><i style="width:${s}%;background:${c}"></i></span><b style="color:${c}">${s}</b></span>`;}
+export function scorePill(s){s=Math.max(0,Math.min(100,Math.round(Number(s)||0)));const c=scoreColor(s);return `<span class="scorepill"><span class="sbar"><i style="width:${s}%;background:${c}"></i></span><b style="color:${c}">${s}</b></span>`;}
 export function socialIcons(b){const so=b.socials||{},it=[];
-  if(so.instagram)it.push(`<a class="sic" href="https://instagram.com/${so.instagram.replace('@','')}" target="_blank" rel="noopener" title="Instagram${so.instagramSource==='search'?' (found via search — unverified)':''}" onclick="event.stopPropagation()">${ic('instagram',so.instagramSource==='search'?'#8B6FB8':'#C084FC',15)}</a>`);
-  if(so.facebook)it.push(`<a class="sic" href="https://facebook.com${so.facebook}" target="_blank" rel="noopener" title="Facebook${so.facebookSource==='search'?' (found via search — unverified)':''}" onclick="event.stopPropagation()">${ic('facebook',so.facebookSource==='search'?'#3D6690':'#4D9FFF',15)}</a>`);
-  if(so.google)it.push(`<a class="sic" href="https://maps.google.com/?q=${encodeURIComponent(b.name)}" target="_blank" rel="noopener" title="Google" onclick="event.stopPropagation()">${ic('globe','#8DA0BC',15)}</a>`);
+  if(so.instagram)it.push(`<a class="sic" href="${escAttr('https://instagram.com/'+encodeURIComponent(String(so.instagram).replace('@','')))}" target="_blank" rel="noopener" title="Instagram${so.instagramSource==='search'?' (found via search — unverified)':''}" onclick="event.stopPropagation()">${ic('instagram',so.instagramSource==='search'?'#8B6FB8':'#C084FC',15)}</a>`);
+  if(so.facebook)it.push(`<a class="sic" href="${escAttr('https://facebook.com/'+String(so.facebook).replace(/^\/+/,''))}" target="_blank" rel="noopener" title="Facebook${so.facebookSource==='search'?' (found via search — unverified)':''}" onclick="event.stopPropagation()">${ic('facebook',so.facebookSource==='search'?'#3D6690':'#4D9FFF',15)}</a>`);
+  if(so.google)it.push(`<a class="sic" href="${escAttr('https://maps.google.com/?q='+encodeURIComponent(b.name))}" target="_blank" rel="noopener" title="Google" onclick="event.stopPropagation()">${ic('globe','#8DA0BC',15)}</a>`);
   return it.length?`<div class="sics">${it.join('')}</div>`:'<span style="color:var(--dim)">—</span>';}
 export function haversine(a,b){const R=6371,dLat=(b.lat-a.lat)*Math.PI/180,dLng=(b.lng-a.lng)*Math.PI/180;const x=Math.sin(dLat/2)**2+Math.cos(a.lat*Math.PI/180)*Math.cos(b.lat*Math.PI/180)*Math.sin(dLng/2)**2;return R*2*Math.atan2(Math.sqrt(x),Math.sqrt(1-x));}
 
@@ -179,11 +194,12 @@ export function placeToBusiness(p,queryCat){
 
 /* ---- contact/detail row building blocks (for the lead drawer) ---- */
 export function contactRow(icon,key,val,href){
-  const v=val?(href?`<a href="${href}" target="_blank" rel="noopener">${val} ${ic('ext','#4D9FFF',12)}</a>`:val):`<span class="v miss">Not listed</span>`;
-  return `<div class="crow"><span class="ci">${ic(icon,'#4D9FFF',15)}</span><div class="cc"><div class="k">${key}</div><div class="v">${val?v:'<span class="miss">Not listed</span>'}</div></div></div>`;
+  const h=safeHref(href);
+  const v=val?(h?`<a href="${escAttr(h)}" target="_blank" rel="noopener">${esc(val)} ${ic('ext','#4D9FFF',12)}</a>`:esc(val)):`<span class="v miss">Not listed</span>`;
+  return `<div class="crow"><span class="ci">${ic(icon,'#4D9FFF',15)}</span><div class="cc"><div class="k">${esc(key)}</div><div class="v">${val?v:'<span class="miss">Not listed</span>'}</div></div></div>`;
 }
 export function socialChip(icon,label,val,href,unverified){
-  if(!val)return `<span class="social-chip off">${ic(icon,'#5C6E8A',15)} No ${label}</span>`;
+  if(!val)return `<span class="social-chip off">${ic(icon,'#5C6E8A',15)} No ${esc(label)}</span>`;
   const cavat=unverified?' title="Found via web search, not confirmed from their own site — double-check before using."':'';
-  return `<a class="social-chip" href="${href||'#'}" target="_blank" rel="noopener"${cavat}>${ic(icon,undefined,15)} ${val}${unverified?' <small style="opacity:.6">· unverified</small>':''}</a>`;
+  return `<a class="social-chip" href="${escAttr(safeHref(href)||'#')}" target="_blank" rel="noopener"${cavat}>${ic(icon,undefined,15)} ${esc(val)}${unverified?' <small style="opacity:.6">· unverified</small>':''}</a>`;
 }
