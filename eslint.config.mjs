@@ -3,6 +3,7 @@ import globals from 'globals';
 // Minimal lint focused on the class of bug that a module split can introduce: a name used but
 // never imported/declared (no-undef) and dead bindings (no-unused-vars). Not a style gate.
 export default [
+  { ignores: ['coverage/**', 'dist/**'] },
   {
     files: ['src/**/*.js'],
     languageOptions: {
