@@ -556,3 +556,12 @@
   /* Lead Finder: the review snippet that got a business flagged */
   .fquote{margin-top:6px;font-size:12px;line-height:1.45;color:var(--muted);max-width:420px;font-style:italic}
   .fquote span{color:#F5A524;font-style:normal;letter-spacing:1px;font-size:11px;white-space:nowrap}
+
+  /* ---- public demo build (VITE_DEMO_MODE): always-visible "Demo data" strip ---- */
+  #demobanner{position:fixed;top:0;left:0;right:0;height:34px;z-index:3500;display:flex;align-items:center;justify-content:center;gap:12px;padding:0 12px;background:#F5B50A;color:#1A1300;font-size:12.5px;line-height:1.2;white-space:nowrap;overflow:hidden}
+  #demobanner b{font-family:var(--disp);letter-spacing:.04em;text-transform:uppercase;font-size:11.5px;background:#1A1300;color:#F5B50A;border-radius:4px;padding:3px 7px}
+  #demobanner span{overflow:hidden;text-overflow:ellipsis}
+  #demobanner button{font:inherit;font-weight:600;background:transparent;border:1px solid rgba(26,19,0,.45);border-radius:6px;color:inherit;padding:3px 9px;cursor:pointer}
+  #demobanner button:hover{background:rgba(26,19,0,.1)}
+  body.has-demo #app{margin-top:34px;height:calc(100vh - 34px);height:calc(100dvh - 34px)}
+  @media(max-width:640px){#demobanner span{display:none}}

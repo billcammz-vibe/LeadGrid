@@ -13,8 +13,11 @@ import {loadSettings} from './settings.js';
 import {openLead} from './drawer.js';
 import {openAI,closeAI,aiSend} from './assistant.js';
 import {loadHunterBrief} from './hunter.js';
+import {DEMO} from './demo/flag.js';
+import {mountDemoBanner} from './demo/banner.js';
 
-initObservability(); // no-op unless VITE_SENTRY_DSN is set
+initObservability(); // no-op unless VITE_SENTRY_DSN is set (and always a no-op in the demo build)
+if(DEMO)mountDemoBanner();
 
 /* ---- sidebar collapse (desktop) ---- */
 // When collapsed, the sidebar shrinks to an icon-only rail; the label text is moved to each nav
@@ -48,6 +51,7 @@ delegate(document.body,{
   'close-ai':()=>closeAI(),
   'ai-send':()=>aiSend(),
   'ai-suggest':({id})=>aiSend(id),
+  'reset-demo':()=>location.reload(),
 });
 delegate(document.body,{
   'login-email-enter':({event})=>{if(event.key==='Enter')$('#loginPassword').focus();},
@@ -90,7 +94,7 @@ async function doLogin(){
 // Needs "Anonymous sign-ins" enabled in the Supabase dashboard (Authentication >
 // Sign In / Providers); set VITE_DEV_EMAIL / VITE_DEV_PASSWORD in .env.local to sign
 // in as a real user instead.
-if(import.meta.env.DEV){
+if(import.meta.env.DEV&&!DEMO){
   sb.auth.getSession().then(async({data})=>{
     if(data&&data.session)return;
     const email=import.meta.env.VITE_DEV_EMAIL, password=import.meta.env.VITE_DEV_PASSWORD;

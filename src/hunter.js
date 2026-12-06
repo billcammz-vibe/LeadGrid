@@ -11,6 +11,7 @@ import {pickRepForNewLead,alreadyInCRM,saveNewLead} from './data.js';
 import {updateBadges} from './router.js';
 import {usd} from './usage.js';
 import {delegate} from './actions.js';
+import {DEMO} from './demo/flag.js';
 
 /* ---- brief (saved in Supabase, editable per hunt) ---- */
 const DEFAULT_BRIEF={
@@ -395,7 +396,7 @@ export function renderHunter(){
         <button class="btn" id="hunt-go" data-action="start-hunt">${ic('search','#fff')} Start hunt</button>
         <button class="btn ghost" id="hunt-stop" data-action="stop-hunt" style="display:none">${ic('x')} Stop</button>
         <span id="hb-saved" style="font-size:12px;color:var(--won)"></span>
-        <span style="font-size:12px;color:var(--dim);flex:1;min-width:200px">A hunt makes roughly 50 Claude calls and takes several minutes. Use only public business information; check the cold-outreach rules where you and the recipient live before sending anything.</span>
+        <span style="font-size:12px;color:var(--dim);flex:1;min-width:200px">${DEMO?'Demo: this replays a scripted hunt about fictional businesses in about ten seconds. Nothing is searched live and no Claude calls are made; a real hunt makes roughly 50 and takes several minutes.':'A hunt makes roughly 50 Claude calls and takes several minutes. Use only public business information; check the cold-outreach rules where you and the recipient live before sending anything.'}</span>
       </div>
     </div>
     <div id="hunterrun"></div>

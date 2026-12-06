@@ -1,6 +1,6 @@
-// Fictional sample data for the README screenshots. Every business, person, review and URL below is
-// invented (".test" / ".example" domains are reserved and never resolve). Nothing here is real or comes
-// from a real account, and the screenshots are captioned "sample data" in the README.
+// Fictional data for the README screenshots AND the public demo build (VITE_DEMO_MODE). Every
+// business, person, review and URL below is invented (".test" / ".example" domains are reserved and
+// never resolve). Nothing here is real or comes from a real account.
 const iso = (daysAgo, h = 10) => { const d = new Date(); d.setDate(d.getDate() - daysAgo); d.setHours(h, 0, 0, 0); return d.toISOString(); };
 const inDays = (n, h = 10) => iso(-n, h);
 
@@ -56,13 +56,17 @@ export const leads = [
 
 export const events = [
   { id: 'ev-1', owner_id: 'demo-user', lead_id: 'lead-1', rep_id: 'rep-1', type: 'call', starts_at: inDays(2, 9), duration_minutes: 30 },
-  { id: 'ev-2', owner_id: 'demo-user', lead_id: 'lead-2', rep_id: 'rep-1', type: 'call', starts_at: inDays(3, 14), duration_minutes: 30 },
+  { id: 'ev-2', owner_id: 'demo-user', lead_id: 'lead-2', rep_id: 'rep-1', type: 'call', starts_at: inDays(3, 14), duration_minutes: 30 },  { id: 'ev-3', owner_id: 'demo-user', lead_id: 'lead-9', rep_id: 'rep-1', type: 'meeting', starts_at: inDays(5, 11), duration_minutes: 45 },
+  { id: 'ev-4', owner_id: 'demo-user', lead_id: 'lead-6', rep_id: 'rep-2', type: 'call', starts_at: inDays(1, 15), duration_minutes: 20 },
 ];
 
 export const history = [
   { id: 'h-1', lead_id: 'lead-1', at: iso(9), kind: 'stage', body: 'Stage changed to Contacted', meta: {} },
   { id: 'h-2', lead_id: 'lead-1', at: iso(6), kind: 'email', body: 'Outreach email drafted', meta: {} },
-  { id: 'h-3', lead_id: 'lead-1', at: iso(4), kind: 'stage', body: 'Stage changed to Replied', meta: {} },
+  { id: 'h-3', lead_id: 'lead-1', at: iso(4), kind: 'stage', body: 'Stage changed to Replied', meta: {} },  { id: 'h-4', lead_id: 'lead-2', at: iso(5), kind: 'stage', body: 'Stage changed to Contacted', meta: {} },
+  { id: 'h-5', lead_id: 'lead-5', at: iso(14), kind: 'stage', body: 'Stage changed to Won', meta: {} },
+  { id: 'h-6', lead_id: 'lead-7', at: iso(11), kind: 'stage', body: 'Stage changed to Lost', meta: {} },
+  { id: 'h-7', lead_id: 'lead-6', at: iso(3), kind: 'stage', body: 'Stage changed to Contacted', meta: {} },
 ];
 
 export const brief = {
@@ -136,3 +140,19 @@ export const api = {
   ], summary: 'Patients like the clinicians but repeatedly say they cannot reach the front desk or book online.', reviewsUsed: 4, model: 'sample' },
   email: { subject: 'A quick idea for Maple Row Dental', body: "Hi there,\n\nI read a few recent reviews of Maple Row Dental. Patients praise Dr. Chen, but a couple mention trying to book online and not getting through on the phone.\n\nOne small idea: a mobile-friendly booking page linked from your Google profile, so people can book without calling. I'm happy to mock one up for free so you can see it.\n\nWould it be useful if I sent that over?\n\nAlex Morgan\nSample Studio · Toronto", angle: 'unanswered', model: 'sample' },
 };
+
+/* ---- extras used only by the public demo build (src/demo/) ---- */
+export const demoUser = { id: 'demo-user', aud: 'authenticated', role: 'authenticated', email: 'demo@leadgrid.example', app_metadata: {}, user_metadata: { full_name: 'Demo visitor' }, created_at: iso(60) };
+
+// Fake "Claude spend" rows (same shape as the api_usage table) so the dashboard spend panel has numbers.
+export const usage = (() => {
+  const rows = [];
+  const add = (route, cost, d, h) => rows.push({ route, estimated_cost: cost, created_at: iso(d, h) });
+  for (let d = 0; d < 28; d++) {
+    if (d % 2 === 0) add('generate-email', 0.006, d, 11);
+    if (d % 3 === 0) add('summarize-reviews', 0.004, d, 10);
+    if (d % 4 === 1) add('assistant', 0.031, d, 15);
+  }
+  add('hunt', 1.42, 1, 9); add('hunt', 1.18, 12, 9); add('hunt', 1.51, 21, 9);
+  return rows;
+})();

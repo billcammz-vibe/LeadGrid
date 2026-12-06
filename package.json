@@ -12,7 +12,9 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
-    "screenshots": "node scripts/screenshots.mjs"
+    "screenshots": "node scripts/screenshots.mjs",
+    "demo:check": "node scripts/demo-check.mjs",
+    "build:demo": "VITE_DEMO_MODE=true vite build --outDir dist-demo"
   },
   "keywords": [
     "lead-generation",

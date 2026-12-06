@@ -17,6 +17,7 @@ Time-dependent code (rate limiter, cache TTL) is tested with fake timers so the 
 | `server/safeFetch.js` (`isPrivateIp`, `assertPublicUrl`, DNS guard) | `safeFetch.test.js` |
 | `server/hunter.js` (`normUrl`, scout / teardown / vote / structured-output loop) | `hunter.test.js` |
 | `server/cache.js` + the 429 / `Retry-After` handler contract | `cache.test.js` |
+| `src/demo/` (in-memory Supabase fake, canned `/api/*`, scripted hunt, fixtures are fictional, never uses the network) and the demo kill switch in `server/observe.js` | `demo.test.js`, `observe.test.js` |
 
 ## Deliberately not tested (see `vitest.config.js` coverage excludes)
 - Anything that needs the live services: Places, Geocoding, PageSpeed, Tavily, Upstash, Supabase RLS.

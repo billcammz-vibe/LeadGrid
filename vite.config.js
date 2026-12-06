@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { defineConfig, loadEnv } from 'vite';
 import { fetchSocialsFor } from './server/extractSocials.js';
 import { searchPlacesText } from './server/placesSearch.js';
@@ -264,7 +265,12 @@ export default defineConfig(({ mode }) => {
   if (env.VITE_SUPABASE_ANON_KEY) process.env.VITE_SUPABASE_ANON_KEY = env.VITE_SUPABASE_ANON_KEY;
   if (env.LEADGRID_ALLOWED_EMAILS) process.env.LEADGRID_ALLOWED_EMAILS = env.LEADGRID_ALLOWED_EMAILS; // read by server/requireAuth.js
 
+  // Public demo build: VITE_DEMO_MODE=true swaps Supabase and every /api/* call for an in-browser fake
+  // (src/demo/). In every other build ./demo/client.js is aliased to an empty stub so the fake backend and
+  // its fixtures are not in the real app's bundle at all (a runtime flag alone would still ship them).
+  const demo = (process.env.VITE_DEMO_MODE || env.VITE_DEMO_MODE) === 'true';
   return {
     plugins: [backendApiPlugin()],
+    resolve: demo ? {} : { alias: [{ find: /^\.\/demo\/client\.js$/, replacement: fileURLToPath(new URL('./src/demo/off.js', import.meta.url)) }] },
   };
 });

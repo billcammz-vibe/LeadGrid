@@ -99,6 +99,12 @@ if (!process[Symbol.for('leadgrid.observe.installed')]) {
 
 function observed(route, handler) {
   return async function observedHandler(req, res) {
+    // The public demo project (VITE_DEMO_MODE=true) serves only the static demo. If its serverless
+    // functions are reachable anyway they refuse everything before any auth, key or database code runs.
+    if (process.env.VITE_DEMO_MODE === 'true') {
+      res.status(404).json({ error: 'Not available in the demo' });
+      return;
+    }
     const started = Date.now();
     const requestId = requestIdFor(req);
     const obs = { requestId, route, userId: null, error: null, unhandled: false, fail(err) { this.error = err; } };

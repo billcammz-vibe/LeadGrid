@@ -303,3 +303,26 @@ describe('Sentry end to end (real SDK, local ingest)', () => {
     expect(envelopes).toHaveLength(0);
   });
 });
+
+describe('demo deployment kill switch', () => {
+  afterEach(() => { delete process.env.VITE_DEMO_MODE; });
+  it('refuses every request before any handler code runs when VITE_DEMO_MODE=true', async () => {
+    process.env.VITE_DEMO_MODE = 'true';
+    const inner = vi.fn();
+    const res = fakeRes();
+    await observed('hunt', inner)(mkReq(), res);
+    expect(inner).not.toHaveBeenCalled();
+    expect(res.statusCode).toBe(404);
+    expect(res.body).toEqual({ error: 'Not available in the demo' });
+  });
+  it('does nothing when the flag is unset or not exactly "true"', async () => {
+    for (const v of [undefined, 'false', '1', 'TRUE']) {
+      if (v === undefined) delete process.env.VITE_DEMO_MODE; else process.env.VITE_DEMO_MODE = v;
+      const inner = vi.fn(async (req, res) => { res.status(200).json({ ok: true }); });
+      const res = fakeRes();
+      await observed('hunt', inner)(mkReq(), res);
+      expect(inner).toHaveBeenCalledTimes(1);
+      expect(res.statusCode).toBe(200);
+    }
+  });
+});
