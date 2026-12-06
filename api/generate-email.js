@@ -1,9 +1,10 @@
+const { observed } = require('../server/observe');
 const { generateEmailDraft } = require('../server/generateEmail');
 const { requireAuth } = require('../server/requireAuth');
 const { rateLimit } = require('../server/cache');
 const { createTracker, tokenOf } = require('../server/usage');
 
-module.exports = async (req, res) => {
+module.exports = observed('generate-email', async (req, res) => {
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'POST only' });
     return;
@@ -11,6 +12,7 @@ module.exports = async (req, res) => {
   let user;
   try {
     user = await requireAuth(req);
+    req.obs.userId = user.id;
   } catch (err) {
     res.status(err.status || 401).json({ error: err.message });
     return;
@@ -25,6 +27,7 @@ module.exports = async (req, res) => {
     res.status(200).json(draft);
   } catch (err) {
     if (err.retryAfterMs) res.setHeader('Retry-After', Math.ceil(err.retryAfterMs / 1000));
+    if ((err.status || 500) >= 500) req.obs.fail(err);
     res.status(err.status || 500).json({ error: err.message });
   }
-};
+});

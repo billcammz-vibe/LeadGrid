@@ -68,6 +68,31 @@ from the values the app always used.
 ### Tavily
 `TAVILY_API_KEY` from [tavily.com](https://tavily.com) — social-link enrichment only.
 
+### Observability (Sentry, logs, health)
+**Logs.** Every `api/` handler is wrapped in `observed(route, handler)` (`server/observe.js`). Each
+request writes one JSON line to stdout: `requestId`, `route`, `method`, `userId`, `status`,
+`durationMs`, `outcome` (`ok` / `client_error` / `denied` / `rate_limited` / `server_error` /
+`unhandled`) and, on errors, the error class, status and `file:line`. The logger is an allow-list
+with no free-text field, so lead data and secrets cannot be logged. Every response carries an
+`X-Request-Id` header, and error bodies include `requestId`, so a user report maps to a log line.
+
+**Crashes.** A throw or rejected promise inside a handler returns `500 {"error":"Internal server
+error","requestId":…}` — never a message or stack. Unexpected errors (anything without a deliberate
+`.status`) never reach the client with their message either.
+
+**Sentry** is optional. `SENTRY_DSN` (Vercel, server-side) covers the functions; `VITE_SENTRY_DSN`
+covers the browser — it is read at **build time**, so set it in Vercel before deploying. With no DSN
+nothing is initialised, nothing is sent, and the browser SDK isn't even in the bundle. Events are
+built from an allow-list (`server/scrub.js`, `src/scrub.js`): error type, stack frames, route,
+request id, opaque user id. Never sent: request bodies, headers, cookies, query strings, console
+output, click/input breadcrumbs, local variables, source context, email/name/IP, and error message
+text (only the engine's own `TypeError`/`ReferenceError` templates are kept, redacted). Tracing and
+session replay are off.
+
+**`GET /api/health`** (needs a signed-in, allow-listed user like every other route) returns the
+app version, commit, environment, region, and a `configured: true|false` for Supabase, Google,
+Anthropic, Tavily, Upstash, Sentry and the allow-list — never a value.
+
 ### Upstash Redis (rate limits + response cache)
 `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` from the REST API tab of a database at
 [console.upstash.com](https://console.upstash.com) — server-side only. Every paid `/api/*` route

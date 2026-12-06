@@ -10,6 +10,8 @@ import { runHuntStage } from './server/hunter.js';
 import { requireAuth } from './server/requireAuth.js';
 import { rateLimit } from './server/cache.js';
 import { createTracker, tokenOf } from './server/usage.js';
+import { buildHealth } from './server/health.js';
+import { readFileSync } from 'node:fs';
 
 function readJsonBody(req) {
   return new Promise((resolve) => {
@@ -209,6 +211,18 @@ function backendApiPlugin() {
         }
       });
 
+      server.middlewares.use('/api/health', async (req, res) => {
+        res.setHeader('Content-Type', 'application/json');
+        try {
+          await requireAuth(req);
+        } catch (err) {
+          res.statusCode = err.status || 401;
+          res.end(JSON.stringify({ error: err.message }));
+          return;
+        }
+        res.end(JSON.stringify(buildHealth(JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')))));
+      });
+
       server.middlewares.use('/api/geocode', async (req, res) => {
         res.setHeader('Content-Type', 'application/json');
         let user;
@@ -239,6 +253,7 @@ export default defineConfig(({ mode }) => {
   // client bundle, and non-prefixed ones (deliberately server-only, must never reach the browser)
   // aren't auto-exposed anywhere. Both need an explicit loadEnv() copy into process.env here.
   const env = loadEnv(mode, process.cwd(), '');
+  if (env.SENTRY_DSN) process.env.SENTRY_DSN = env.SENTRY_DSN; // only /api/health reports it in dev; handlers are not wrapped by the dev middleware
   if (env.TAVILY_API_KEY) process.env.TAVILY_API_KEY = env.TAVILY_API_KEY;
   if (env.ANTHROPIC_API_KEY) process.env.ANTHROPIC_API_KEY = env.ANTHROPIC_API_KEY;
   if (env.UPSTASH_REDIS_REST_URL) process.env.UPSTASH_REDIS_REST_URL = env.UPSTASH_REDIS_REST_URL;

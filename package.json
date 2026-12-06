@@ -34,6 +34,8 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.125.0",
+    "@sentry/browser": "^11.23.0",
+    "@sentry/node": "^11.23.0",
     "@supabase/supabase-js": "^2.110.2",
     "@upstash/ratelimit": "^2.2.4",
     "@upstash/redis": "^1.41.1"
