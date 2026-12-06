@@ -32,6 +32,10 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      # Fails if supabase/schema.sql has drifted from supabase/migrations (fix: npm run schema).
+      - name: Schema snapshot is current
+        run: npm run schema:check
+
       - name: Test
         run: npm test
 

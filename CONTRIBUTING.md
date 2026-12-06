@@ -10,6 +10,7 @@ CI runs exactly these, so run them locally first:
 
 ```
 npm run lint    # eslint + "no inline on* handlers" check
+npm run schema:check  # schema.sql matches the migrations
 npm test        # Vitest (tests/README.md explains the approach)
 npm run build
 ```
