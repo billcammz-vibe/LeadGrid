@@ -1,3 +1,7 @@
+[![CI](https://github.com/billcammz-vibe/LeadGrid/actions/workflows/ci.yml/badge.svg)](https://github.com/billcammz-vibe/LeadGrid/actions/workflows/ci.yml)
+[![Node 22](https://img.shields.io/badge/node-22-339933?logo=node.js&logoColor=white)](https://nodejs.org)
+[![License](https://img.shields.io/badge/license-see%20LICENSE-lightgrey)](LICENSE)
+
 # LeadGrid — local setup
 
 A client-finding pipeline: **Find** local businesses whose own reviews say customers can't get
