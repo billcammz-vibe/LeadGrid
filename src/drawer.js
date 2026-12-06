@@ -1,6 +1,6 @@
 // Lead detail drawer + the shared confirm modal.
-import {$,leadById,repById,pill,scorePill,money,gapChips,esc,escAttr,jsArg,safeHref,timeAgo} from './helpers.js';
-import {STAGES} from './state.js';
+import {$,leadById,repById,pill,scorePill,gapChips,esc,escAttr,jsArg,safeHref,timeAgo} from './helpers.js';
+import {STAGES,SETTINGS} from './state.js';
 import {ic} from './icons.js';
 import {aiScaffold,renderAI,setCurLead} from './outreach.js';
 import {deleteLead} from './data.js';
@@ -61,6 +61,15 @@ export function openLead(id){
           <input id="lead-next-at" type="date" class="emsubj" style="width:150px" value="${escAttr(nextAtVal)}" onchange="saveLeadNextAction(${lid})">
         </div>
       </div>
+      <div class="dsec"><div class="st">Deal value</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <select id="lead-pkg" class="emsubj" style="flex:1;min-width:170px;margin:0" onchange="pickLeadPackage(${lid})">
+            <option value="">Custom amount</option>${SETTINGS.packages.map(p=>`<option value="${escAttr(p.id)}"${l.value!=null&&Number(l.value)===p.price?' selected':''}>${esc(p.name)} — $${esc(p.price.toLocaleString())}</option>`).join('')}
+          </select>
+          <span style="display:flex;align-items:center;gap:4px"><b>$</b><input id="lead-value" type="number" min="0" step="1" class="emsubj" style="width:130px;margin:0" placeholder="Amount" value="${escAttr(l.value!=null?l.value:'')}" onchange="saveLeadValue(${lid})"></span>
+        </div>
+        <div id="lead-value-hint" class="enrichnote" style="${l.value!=null?'display:none':''}">Unvalued — not counted in pipeline totals. ${SETTINGS.packages.length?'':'Add service packages in Settings to pick one here, or type an amount.'}</div>
+      </div>
       <div class="dsec"><div class="st">History</div>
         ${hist.length
           ? `<div class="histlog">${hist.map(h=>{const k=HISTORY_KINDS[h.kind]||{color:'#7C8AA0'};return `<div class="histrow"><span class="histdot" style="background:${k.color}"></span><div class="histbody">${esc(h.body)}<time>${timeAgo(h.at)}</time></div></div>`;}).join('')}</div>`
@@ -69,7 +78,6 @@ export function openLead(id){
       <div class="dsec"><div class="st">Details</div>
         <div class="kv2">
           <div><div class="k">Sales score</div><div class="v">${scorePill(l.score)}</div></div>
-          <div><div class="k">Est. deal value</div><div class="v mono">${money(l.value)}</div></div>
           <div><div class="k">Owner / Rep</div><div class="v">${r?esc(r.name):'Unassigned'}</div></div>
           <div><div class="k">Phone</div><div class="v mono">${esc(l.phone||'—')}</div></div>
           <div><div class="k">Address</div><div class="v" style="font-size:12.5px">${esc(l.street||'—')}, ${esc(l.city)} ${esc(l.postal||'')}</div></div>

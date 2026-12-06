@@ -24,7 +24,8 @@ create table leads (
   cat text, city text, province text, postal text, street text, address text,
   lat double precision, lng double precision,
   phone text, website boolean, web text,
-  rating numeric, review_count int, value numeric,
+  rating numeric, review_count int,
+  value numeric,                       -- deal value in dollars, entered by you; NULL = unvalued (never guessed)
   email text,
   socials jsonb default '{}',
   reviews jsonb default '[]',
@@ -54,7 +55,7 @@ create table lead_history (
   owner_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
   lead_id text references leads(id) on delete cascade,
   at timestamptz default now(),
-  kind text not null,                  -- created | stage_change | note | next_action | email_drafted
+  kind text not null,                  -- created | stage_change | note | next_action | email_drafted | value
   body text,
   meta jsonb default '{}',
   created_at timestamptz default now()
@@ -103,6 +104,16 @@ create table if not exists hunter_settings (
   primary key (owner_id, id)
 );
 
+-- workspace_settings: your own service packages and the stage probabilities for the weighted pipeline.
+create table if not exists workspace_settings (
+  id text not null default 'default',
+  owner_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  packages jsonb not null default '[]',            -- [{id,name,price}]
+  stage_probabilities jsonb not null default '{}', -- {new:10,contacted:25,replied:50} (percent)
+  updated_at timestamptz default now(),
+  primary key (owner_id, id)
+);
+
 create table if not exists hunts (
   id uuid primary key default gen_random_uuid(),
   owner_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
@@ -119,6 +130,7 @@ alter table leads enable row level security;
 alter table events enable row level security;
 alter table lead_history enable row level security;
 alter table hunter_settings enable row level security;
+alter table workspace_settings enable row level security;
 alter table hunts enable row level security;
 
 /* ---------------------------------------------------------------------------------------------
@@ -205,6 +217,17 @@ create policy "hunter_settings_update_own" on hunter_settings for update to auth
   using (owner_id = (select auth.uid()))
   with check (owner_id = (select auth.uid()));
 create policy "hunter_settings_delete_own" on hunter_settings for delete to authenticated
+  using (owner_id = (select auth.uid()));
+
+-- workspace_settings
+create policy "workspace_settings_select_own" on workspace_settings for select to authenticated
+  using (owner_id = (select auth.uid()));
+create policy "workspace_settings_insert_own" on workspace_settings for insert to authenticated
+  with check (owner_id = (select auth.uid()));
+create policy "workspace_settings_update_own" on workspace_settings for update to authenticated
+  using (owner_id = (select auth.uid()))
+  with check (owner_id = (select auth.uid()));
+create policy "workspace_settings_delete_own" on workspace_settings for delete to authenticated
   using (owner_id = (select auth.uid()));
 
 -- hunts

@@ -60,6 +60,11 @@ export const AREA_SUGGESTIONS=[
 
 export const AI_SUGG=['Top leads to call today','Which rep is underloaded?','Summarize an area','Unanswered-complaint leads'];
 
+/* ---- user settings (see src/settings.js): their service packages and weighted-pipeline probabilities ---- */
+export const PROB_STAGES=['new','contacted','replied'];           // the open stages
+export const DEFAULT_STAGE_PROB={new:10,contacted:25,replied:50}; // starting values only — editable in Settings
+export const SETTINGS={packages:[],stageProb:{...DEFAULT_STAGE_PROB}};
+
 /* ---- live collections (mutated in place, never reassigned) ---- */
 export const LEADS=[];
 export const REPS=[];

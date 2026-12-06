@@ -346,7 +346,7 @@ export function addHunterLead(i){
     d.message?`\nDrafted first message:\n${d.message}`:''].join('\n');
   const avg=l.avg||5;
   const nl={id:'l_'+sourceId+'_'+Date.now(),sourceId,name:l.name,cat:'Local business',city:H.brief.area,province:'',postal:'',street:'',address:'',
-    lat:null,lng:null,phone:'',website:true,web:l.link,rating:0,reviewCount:0,value:0,
+    lat:null,lng:null,phone:'',website:true,web:l.link,rating:0,reviewCount:0,value:null,
     email:/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(l.contact)?l.contact:null,status:'',siteAudit:null,socials:{},reviews:[],hot:false,
     score:Math.max(1,Math.min(100,Math.round(avg*10))),
     gaps:[{type:'hunter',tag:l.need.length>48?l.need.slice(0,47)+'…':l.need,sev:Math.min(1,avg/10)}],
