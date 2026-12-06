@@ -1,10 +1,11 @@
 // Calendar view: weekly meeting grid + the meeting editor modal.
-import {$,leadById,repById,esc,escAttr,jsArg,safeColor} from './helpers.js';
+import {$,leadById,repById,esc,escAttr,safeColor} from './helpers.js';
 import {EVENTS,LEADS,REPS,state} from './state.js';
 import {ic} from './icons.js';
 import {sb,dbError} from './sb.js';
 import {clientEventToDb} from './data.js';
-import {openConfirm} from './drawer.js';
+import {openConfirm,openLead} from './drawer.js';
+import {delegate} from './actions.js';
 
 function mondayOf(offsetWeeks){
   const now=new Date();
@@ -30,8 +31,8 @@ export function renderCal(){
       const evHtml=dayEvents.map(e=>{
         const l=leadById(e.leadId),r=repById(e.repId);
         if(!l||!r)return'';
-        return`<div class="ev" style="background:${safeColor(r.color)}" onclick="openLead(${jsArg(e.leadId)})">
-          <button class="evdel" onclick="event.stopPropagation();askDeleteMeeting(${jsArg(e.id)})" title="Delete meeting">${ic('x','',10)}</button>
+        return`<div class="ev" style="background:${safeColor(r.color)}" data-action="open-lead" data-id="${escAttr(e.leadId)}">
+          <button class="evdel" data-action="delete-meeting" data-id="${escAttr(e.id)}" title="Delete meeting">${ic('x','',10)}</button>
           ${esc(e.type)}<small>${esc(l.name)}</small></div>`;
       }).join('');
       cells+=`<div class="cell">${evHtml}</div>`;
@@ -40,10 +41,10 @@ export function renderCal(){
   const weekLabel=state.calWeekOffset===0?'This week':fmt(weekDates[0])+' – '+fmt(weekDates[4]);
   $('#v-calendar').innerHTML=`<div class="viewhead"><div><div class="t">Calendar</div><div class="s">${weekLabel} · ${evs.length} meeting${evs.length===1?'':'s'} scheduled</div></div>
     <div style="display:flex;gap:8px;align-items:center">
-      <button class="btn ghost" style="padding:8px 12px" onclick="state.calWeekOffset--;renderCal()">‹</button>
-      <button class="btn ghost" style="padding:8px 14px;font-size:12px" onclick="state.calWeekOffset=0;renderCal()">Today</button>
-      <button class="btn ghost" style="padding:8px 12px" onclick="state.calWeekOffset++;renderCal()">›</button>
-      <button class="btn" onclick="openMeetingModal()">${ic('plus')} New meeting</button>
+      <button class="btn ghost" style="padding:8px 12px" data-action="cal-prev">‹</button>
+      <button class="btn ghost" style="padding:8px 14px;font-size:12px" data-action="cal-today">Today</button>
+      <button class="btn ghost" style="padding:8px 12px" data-action="cal-next">›</button>
+      <button class="btn" data-action="new-meeting">${ic('plus')} New meeting</button>
     </div></div>
     <div class="calwrap"><div class="calgrid">${cells}</div></div>`;
 }
@@ -83,3 +84,18 @@ function deleteMeeting(id){
   renderCal();
   sb.from('events').delete().eq('id',id).then(({error})=>{if(error)dbError('Failed to delete meeting — '+error.message);});
 }
+
+// One listener for the view, one for the meeting modal (it lives outside the view, in index.html).
+delegate($('#v-calendar'),{
+  'cal-prev':()=>{state.calWeekOffset--;renderCal();},
+  'cal-today':()=>{state.calWeekOffset=0;renderCal();},
+  'cal-next':()=>{state.calWeekOffset++;renderCal();},
+  'new-meeting':()=>openMeetingModal(),
+  'open-lead':({id})=>openLead(id),
+  'delete-meeting':({id})=>askDeleteMeeting(id),
+});
+delegate($('#meetingModal'),{
+  'close-meeting':()=>closeMeetingModal(),
+  'save-meeting':()=>saveMeetingModal(),
+});
+delegate($('#meetingModal'),{'meet-lead-change':()=>onMeetLeadChange()},'change');
