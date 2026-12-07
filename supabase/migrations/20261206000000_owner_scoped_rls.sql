@@ -27,7 +27,7 @@ alter table hunts           add column if not exists owner_id uuid references au
 -- =====================================================================================
 do $$
 declare
-  -- Owner of all pre-existing data: jga.albano@gmail.com
+  -- Owner of all pre-existing data: the single existing account (user id below)
   v_owner constant uuid := '1fef2bfd-05bb-455b-99a9-5cd0c41dbf73';
 begin
   -- A fresh project has no rows to hand over, so there is nothing to backfill and no owner to check.
