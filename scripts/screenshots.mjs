@@ -97,7 +97,7 @@ try {
 
   // 2. Enrich + 3. Engage (the lead drawer)
   await nav('crm');
-  await page.click('[data-action="open-lead"][data-id="lead-1"]');
+  await page.click('[data-action="open-lead"][data-id="lead-1"] td:first-child');
   await page.waitForSelector('#ai-review .themelist', { timeout: 15000 });
   await page.waitForSelector('#ai-email .emailbox textarea', { timeout: 15000 });
   const drawer = page.locator('#drawerbody');

@@ -427,7 +427,7 @@ function paint(){
 function paintHistory(){
   const el=$('#hunterhistory'); if(!el)return;
   if(!H.history.length){el.innerHTML='';return;}
-  el.innerHTML=`<div class="card" style="margin-top:16px"><h3>Past hunts</h3>${H.history.map(h=>`<div class="hrow" data-action="open-hunt" data-id="${escAttr(h.id)}"><span class="mono" style="color:var(--dim);font-size:12px;white-space:nowrap">${new Date(h.created_at).toLocaleString([], {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})}</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(h.summary||'')}</span>${h.cost==null?'':`<span class="mono" style="color:var(--dim);font-size:12px;white-space:nowrap" title="Estimated Claude cost of this hunt">${usd(h.cost)}${h.cost_unpriced?'+':''}</span>`}<span style="color:var(--blue-2);font-size:12px">Open</span></div>`).join('')}</div>`;
+  el.innerHTML=`<div class="card" style="margin-top:16px"><h3>Past hunts</h3>${H.history.map(h=>`<div class="hrow" tabindex="0" data-action="open-hunt" data-id="${escAttr(h.id)}"><span class="mono" style="color:var(--dim);font-size:12px;white-space:nowrap">${new Date(h.created_at).toLocaleString([], {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})}</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(h.summary||'')}</span>${h.cost==null?'':`<span class="mono" style="color:var(--dim);font-size:12px;white-space:nowrap" title="Estimated Claude cost of this hunt">${usd(h.cost)}${h.cost_unpriced?'+':''}</span>`}<span style="color:var(--blue-2);font-size:12px">Open</span></div>`).join('')}</div>`;
 }
 
 const dot=s=>s==='done'?'✓':s==='run'?'…':s==='fail'?'✕':'·';

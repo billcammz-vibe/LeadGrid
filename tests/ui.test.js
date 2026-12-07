@@ -77,6 +77,39 @@ const failWrites = (table) => {
 const settle = () => new Promise((r) => setTimeout(r, 30));
 const pick = () => S.LEADS.find((l) => l.stage === 'new') || S.LEADS[0];
 
+describe('keyboard access to non-button controls', () => {
+  const press = (el, key) => el.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+
+  it('sidebar links are focusable, Enter/Space switch view, and the current one is aria-current', async () => {
+    const link = $('#nav a[data-view="crm"]');
+    expect(link.getAttribute('tabindex')).toBe('0');
+    press(link, 'Enter');
+    expect(S.state.view).toBe('crm');
+    expect($('#nav a[data-view="crm"]').getAttribute('aria-current')).toBe('page');
+    expect($('#nav a[data-view="dashboard"]').hasAttribute('aria-current')).toBe(false);
+    press($('#nav a[data-view="dashboard"]'), ' ');
+    expect(S.state.view).toBe('dashboard');
+  });
+
+  it('a CRM row is focusable and Enter opens its lead', async () => {
+    const { go } = await import('../src/router.js');
+    go('crm');
+    const row = $('#v-crm tr[data-action="open-lead"]');
+    expect(row.getAttribute('tabindex')).toBe('0');
+    const ev = press(row, 'Enter');
+    await until(() => $('.drawer-wrap.open'));
+    expect($('#drawerbody').innerHTML.length).toBeGreaterThan(200);
+    expect(ev).toBe(false); // default prevented: Space must not also scroll the page
+  });
+
+  it('icon-only buttons have an accessible name and no emoji is used as an icon', () => {
+    for (const sel of ['[data-action="open-ai"]', '[data-action="close-ai"]', '[data-action="ai-send"]', '[data-action="logout"]']) {
+      for (const b of document.querySelectorAll(sel)) expect((b.getAttribute('aria-label') || b.getAttribute('title') || b.textContent).trim()).not.toBe('');
+    }
+    expect($('#v-crm').innerHTML + ($('#drawerbody') ? $('#drawerbody').innerHTML : '')).not.toContain('🔥');
+  });
+});
+
 describe('failed writes are undone, not just reported', () => {
   it('setStage puts the stage and the history back and shows the error', async () => {
     const l = pick(); const from = l.stage; const hist = S.HISTORY.length;

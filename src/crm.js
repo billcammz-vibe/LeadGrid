@@ -26,8 +26,8 @@ export function renderCRM(){
     body=`<div class="tblwrap"><table class="tbl crm-tbl"><thead><tr>
       <th>Business name</th><th>Address</th><th>City</th><th>Prov.</th><th>Website</th><th>Email</th><th>Postal</th><th>Phone</th><th>Socials</th><th>Reviews</th><th>Gaps</th><th>Sales score</th><th></th>
     </tr></thead><tbody>
-      ${rows.map(l=>`<tr data-action="open-lead" data-id="${escAttr(l.id)}">
-        <td><div class="biz"><b><span class="sdot" style="background:${stageOf(l.stage).color}" title="${stageOf(l.stage).name}"></span>${esc(l.name)} ${l.hot?'🔥':''}</b>${l.website?'':'<small><span class="nowww">no website</span></small>'}</div></td>
+      ${rows.map(l=>`<tr tabindex="0" data-action="open-lead" data-id="${escAttr(l.id)}">
+        <td><div class="biz"><b><span class="sdot" style="background:${stageOf(l.stage).color}" title="${stageOf(l.stage).name}"></span>${esc(l.name)} ${l.hot?'<span class="hotchip">Hot</span>':''}</b>${l.website?'':'<small><span class="nowww">no website</span></small>'}</div></td>
         <td class="nowrap">${esc(l.street)}</td>
         <td>${esc(l.city)}</td>
         <td class="mono dim">${esc(l.province)}</td>
@@ -44,7 +44,7 @@ export function renderCRM(){
     </tbody></table></div>`;
   }else{
     body=`<div class="kanban">${STAGES.map(s=>{const col=ls.filter(l=>l.stage===s.id);return `<div class="kcol"><div class="khead"><span style="color:${s.color}">${s.name}</span><span class="c">${col.length}</span></div>
-      ${col.map(l=>`<div class="kcard" data-action="open-lead" data-id="${escAttr(l.id)}"><b>${esc(l.name)}</b><small>${esc(l.city)}</small><span class="kv">${money(l.value)} · ${esc((repById(l.rep)||{}).init||'—')}</span></div>`).join('')||'<div style="color:var(--dim);font-size:11px;padding:8px 4px">Empty</div>'}
+      ${col.map(l=>`<div class="kcard" tabindex="0" data-action="open-lead" data-id="${escAttr(l.id)}"><b>${esc(l.name)}</b><small>${esc(l.city)}</small><span class="kv">${money(l.value)} · ${esc((repById(l.rep)||{}).init||'—')}</span></div>`).join('')||'<div style="color:var(--dim);font-size:11px;padding:8px 4px">Empty</div>'}
     </div>`;}).join('')}</div>`;
   }
   const repLabel=state.rep!=='all'&&repById(state.rep)?' · '+esc(repById(state.rep).name):'';

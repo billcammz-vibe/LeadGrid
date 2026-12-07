@@ -55,7 +55,7 @@ try {
 
   // Enrich + Engage: lead drawer
   await page.click('#nav a[data-view="crm"]');
-  await page.click('[data-action="open-lead"][data-id="lead-1"]');
+  await page.click('[data-action="open-lead"][data-id="lead-1"] td:first-child');
   await page.waitForSelector('#ai-review .themelist', { timeout: 15000 });
   await page.waitForSelector('#ai-email .emailbox textarea', { timeout: 15000 });
   const email = await page.inputValue('#ai-email .emailbox textarea');
@@ -64,7 +64,7 @@ try {
   await page.click('[data-action="close-drawer"]');
 
   // a suppressed lead: no draft, no send buttons
-  await page.click('[data-action="open-lead"][data-id="lead-4"]');
+  await page.click('[data-action="open-lead"][data-id="lead-4"] td:first-child');
   await page.waitForSelector('#ai-email .supbox', { timeout: 15000 });
   check('a suppressed lead is not drafted to and shows do-not-contact', /Not drafted/.test(await page.textContent('#ai-email')) && await page.locator('#ai-email [data-action="send-gmail"]').count() === 0 && /Do not contact/.test(await page.textContent('#consent-sec')));
   await page.screenshot({ path: '/tmp/demo-suppressed.png' });

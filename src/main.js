@@ -60,6 +60,13 @@ delegate(document.body,{
   'ai-enter':({event})=>{if(event.key==='Enter')aiSend();},
 },'keydown','on-keydown');
 document.querySelectorAll('#nav a[data-view]').forEach(a=>a.addEventListener('click',()=>go(a.dataset.view)));
+// Sidebar links, table rows and cards are focusable (tabindex=0) but aren't <button>s, so Enter/Space
+// must activate them the way a click does — otherwise keyboard users can't navigate or open a lead.
+document.addEventListener('keydown',e=>{
+  if(e.key!=='Enter'&&e.key!==' ')return;
+  const t=e.target;
+  if(t instanceof Element&&t.matches('a[data-view],tr[data-action],.kcard[data-action],.hrow[data-action]')){e.preventDefault();t.click();}
+});
 $('#repfilter').addEventListener('change',e=>{state.rep=e.target.value;render(state.view);});
 $('#globalsearch').addEventListener('keydown',e=>{if(e.key==='Enter'){const q=e.target.value.toLowerCase();const hit=LEADS.find(l=>l.name.toLowerCase().includes(q));if(hit)openLead(hit.id);}});
 const style=document.createElement('style');style.textContent='@keyframes pulse{0%{box-shadow:0 0 0 3px currentColor}70%{box-shadow:0 0 0 10px transparent}100%{box-shadow:0 0 0 3px transparent}}';document.head.appendChild(style);

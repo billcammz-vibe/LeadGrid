@@ -2,9 +2,12 @@
     --ink:#0A1120; --panel:#0F1A2E; --panel-2:#14213A; --panel-3:#1B2C4B;
     --line:#22344F; --line-soft:#182740;
     --blue:#2F6BFF; --blue-2:#4D9FFF; --glow:rgba(47,107,255,.30);
-    --text:#E7EEF8; --muted:#8DA0BC; --dim:#5C6E8A;
+    --text:#E7EEF8; --muted:#8DA0BC; --dim:#7E91AE;
     --new:#7C8AA0; --contacted:#F5A524; --qualified:#4D9FFF; --proposal:#A855F7; --won:#22C55E; --lost:#EF4444;
-    --sans:'Inter',system-ui,sans-serif; --disp:'Space Grotesk',sans-serif; --mono:'JetBrains Mono',monospace;
+    --sans:'Inter',system-ui,sans-serif;
+    --r-md:10px; --r-lg:14px; --shadow-1:0 1px 2px rgba(0,0,0,.25); --shadow-2:0 10px 28px rgba(0,0,0,.30);
+    --ring:0 0 0 3px rgba(77,159,255,.32); --ease:cubic-bezier(.2,.7,.2,1); color-scheme:dark;
+     --disp:'Space Grotesk',sans-serif; --mono:'JetBrains Mono',monospace;
   }
   *{box-sizing:border-box;margin:0;padding:0}
   html,body{height:100%;-webkit-text-size-adjust:100%;text-size-adjust:100%}
@@ -586,3 +589,105 @@
   .suprow{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:9px 0;border-top:1px solid var(--line)}
   .suprow.lifted{opacity:.7}
   .pill-mini{font-size:10.5px;background:var(--ink);border:1px solid var(--line);border-radius:999px;padding:1px 7px;color:var(--muted)}
+
+  /* =====================================================================================
+     Polish layer — focus, motion, hierarchy, density. Kept at the end so it is easy to
+     review (and revert) as a unit; nothing above depends on it.
+     ===================================================================================== */
+  body{line-height:1.5}
+  ::selection{background:rgba(77,159,255,.35)}
+  ::-webkit-scrollbar-thumb:hover{background:var(--panel-3)}
+
+  /* focus: every control gets a visible ring (inputs ring their own border instead of an outline) */
+  :focus-visible{outline:2px solid var(--blue-2);outline-offset:2px}
+  input:focus-visible,select:focus-visible,textarea:focus-visible,.hinput:focus-visible,.emsubj:focus-visible,.embody:focus-visible{outline:none;border-color:var(--blue-2);box-shadow:var(--ring)}
+  .search:focus-within,.repswitch:focus-within{border-color:var(--blue-2);box-shadow:var(--ring)}
+  .search input:focus-visible,.repswitch select:focus-visible{box-shadow:none}
+  .tbl tbody tr:focus-visible,.kcard:focus-visible,.hrow:focus-visible{outline-offset:-2px}
+  button,[data-action],.nav a{-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+  button:disabled,.btn:disabled{opacity:.5;cursor:not-allowed}
+
+  /* press + hover feedback (colour/shadow only — nothing moves surrounding layout) */
+  .btn,.chip,.seg button,.topbtn,.rowdel,.nav a,.kpi,.card{transition:background-color .16s var(--ease),border-color .16s var(--ease),color .16s var(--ease),box-shadow .16s var(--ease),transform .16s var(--ease)}
+  .btn:active,.chip:active,.seg button:active,.topbtn:active{transform:scale(.98)}
+  .btn{box-shadow:0 1px 0 rgba(255,255,255,.12) inset,0 1px 2px rgba(0,0,0,.25)}
+  .btn.ghost{box-shadow:none}
+
+  /* sidebar: a clear "you are here" marker, not only a tint */
+  .nav a{position:relative}
+  .nav a.active::before{content:'';position:absolute;left:-12px;top:7px;bottom:7px;width:3px;border-radius:0 3px 3px 0;background:var(--blue-2)}
+  #app.nav-collapsed .nav a.active::before{left:-8px}
+
+  /* page headers: tighter title, readable line length for the intro paragraph */
+  .viewhead .t{font-size:26px;letter-spacing:-.025em;line-height:1.15}
+  .viewhead .s{max-width:78ch;line-height:1.5}
+
+  /* cards + KPI tiles */
+  .card,.kpi,.calwrap,.repcard,.kcol{box-shadow:var(--shadow-1)}
+  .kpi::after{opacity:.5}
+  .kpi:hover{border-color:var(--line);box-shadow:var(--shadow-2)}
+  .kpi .lab{line-height:1.35}
+  .kpi .val,.fstage .n,.rst .v,.routestats .rs .v{font-variant-numeric:tabular-nums}
+  .kpi .delta{font-family:var(--sans);font-size:12px;font-weight:500;color:var(--muted);line-height:1.4}
+  .kpi .delta.up{color:var(--won)} .kpi .delta.down{color:var(--lost)}
+  .card h3{font-size:14.5px}
+  /* timestamps are metadata, not code: sans + tabular figures reads calmer than monospace */
+  .fitem time,.histbody time,.tl .tc time,.revcard .revtop time{font-family:var(--sans);font-variant-numeric:tabular-nums}
+  /* dashboard: the funnel card is stretched to the activity card's height — give its rows more air */
+  #v-dashboard .funnel{gap:20px;padding-top:6px}
+  .fstage .bar{height:32px}
+  .fstage .fill{min-width:6px}
+
+  /* hint text: was display:flex, which turned inline <b>/<i> into separate columns (Settings page) */
+  .enrichnote{display:block;font-size:12px;line-height:1.5;color:var(--dim)}
+  .enrichnote svg{display:inline-block;vertical-align:-2px;margin-right:5px}
+  .compnote{font-size:12px}
+  .empty{color:var(--muted);line-height:1.55}
+  .empty svg{opacity:.5}
+
+  /* tables */
+  .tbl th{white-space:nowrap}
+  .tbl td,.tbl th,.val{font-variant-numeric:tabular-nums}
+  .tbl td:first-child,.tbl th:first-child{min-width:220px}
+  .tbl tbody tr:hover{background:var(--panel-2)}
+  /* CRM: the table is wider than the screen, so pin the business name while the rest scrolls */
+  .crm-tbl th:first-child,.crm-tbl td:first-child{position:sticky;left:0;z-index:1;background:var(--panel);box-shadow:1px 0 0 var(--line-soft)}
+  .crm-tbl th:first-child{background:var(--panel-2);z-index:2}
+  .crm-tbl tbody tr:hover td:first-child{background:var(--panel-2)}
+  .hotchip{font-size:10px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:#FDBA74;background:rgba(249,115,22,.14);border:1px solid rgba(249,115,22,.38);border-radius:20px;padding:1px 7px;margin-left:7px;vertical-align:middle}
+  .chip,.seg button{min-height:32px}
+  .chip.on{box-shadow:0 0 0 3px rgba(47,107,255,.18)}
+
+  /* drawer / dialogs: the demo banner is fixed on top of everything, so sit below it */
+  .dhead .x{width:36px;height:36px;display:grid;place-items:center}
+  body.has-demo .drawer-wrap,body.has-demo .confirm-wrap{top:34px}
+  body.has-demo .ai-panel{max-height:calc(100dvh - 82px)}
+  .scrim{background:rgba(4,9,18,.6)}
+
+  /* login: a little depth instead of a flat slab */
+  .loginscreen{background:radial-gradient(900px 480px at 50% -8%,rgba(47,107,255,.20),transparent 62%),var(--ink)}
+  .loginbox .brand b{font-size:21px}
+
+  /* tablet and phone: five tiles leave one orphan — let it span the row */
+  @media(max-width:1100px){.kpis .kpi:last-child:nth-child(odd){grid-column:1/-1}}
+  @media(min-width:1101px){.kpi .lab{min-height:2.7em}} /* 1- and 2-line labels no longer misalign the numbers */
+
+  @media(max-width:760px){
+    /* touch targets >= 44px */
+    .btn{min-height:44px}
+    .chip,.seg button{min-height:40px}
+    .topbtn{width:44px;height:44px}
+    .rowdel,.dhead .x,.ai-head .x{width:44px;height:44px}
+    #nav a{min-height:48px}
+    #nav a.active{box-shadow:inset 0 2px 0 var(--blue-2)}
+    .nav a.active::before{display:none}
+    .viewhead .t{font-size:22px}
+    .crm-tbl td:first-child,.crm-tbl th:first-child{min-width:170px}
+    .enrichnote{font-size:12.5px}
+  }
+
+  /* motion: honour the OS setting. The loading spinner keeps turning (it is status, not decoration). */
+  @media (prefers-reduced-motion:reduce){
+    *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
+    .hspin{animation:hspin 1.2s linear infinite!important}
+  }
