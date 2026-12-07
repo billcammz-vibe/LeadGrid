@@ -37,14 +37,14 @@
     </div>
     <div class="navlabel">Workspace</div>
     <nav class="nav" id="nav">
-      <a data-view="dashboard" class="active"><i data-ic="grid"></i><span>Dashboard</span></a>
-      <a data-view="crm"><i data-ic="users"></i><span>CRM</span><span class="badge" id="nb-crm">0</span></a>
-      <a data-view="finder"><i data-ic="search"></i><span>Finder</span></a>
-      <a data-view="hunter"><i data-ic="target"></i><span>Hunter</span></a>
-      <a data-view="calendar"><i data-ic="cal"></i><span>Calendar</span></a>
-      <a data-view="reps"><i data-ic="badge"></i><span>Reps</span></a>
-      <a data-view="compliance"><i data-ic="check"></i><span>Compliance</span></a>
-      <a data-view="settings"><i data-ic="menu"></i><span>Settings</span></a>
+      <a data-view="dashboard" class="active" tabindex="0"><i data-ic="grid"></i><span>Dashboard</span></a>
+      <a data-view="crm" tabindex="0"><i data-ic="users"></i><span>CRM</span><span class="badge" id="nb-crm">0</span></a>
+      <a data-view="finder" tabindex="0"><i data-ic="search"></i><span>Finder</span></a>
+      <a data-view="hunter" tabindex="0"><i data-ic="target"></i><span>Hunter</span></a>
+      <a data-view="calendar" tabindex="0"><i data-ic="cal"></i><span>Calendar</span></a>
+      <a data-view="reps" tabindex="0"><i data-ic="badge"></i><span>Reps</span></a>
+      <a data-view="compliance" tabindex="0"><i data-ic="check"></i><span>Compliance</span></a>
+      <a data-view="settings" tabindex="0"><i data-ic="menu"></i><span>Settings</span></a>
     </nav>
     <div class="navlabel">Intelligence</div>
     <nav class="nav">
@@ -59,12 +59,12 @@
 
   <!-- TOPBAR -->
   <header class="topbar">
-    <button class="topbtn navtoggle" id="navtoggle" title="Collapse sidebar" data-action="toggle-nav"><i data-ic="menu"></i></button>
+    <button class="topbtn navtoggle" id="navtoggle" aria-label="Toggle sidebar" title="Collapse sidebar" data-action="toggle-nav"><i data-ic="menu"></i></button>
     <h1 id="crumb">Dashboard</h1>
     <div class="search"><i data-ic="search"></i><input id="globalsearch" placeholder="Search businesses, contacts, areas…"></div>
     <div class="repswitch"><i data-ic="badge"></i><select id="repfilter"><option value="all">All reps</option></select></div>
-    <button class="topbtn" data-action="open-ai"><i data-ic="spark"></i></button>
-    <button class="topbtn topbar-logout" title="Log out" data-action="logout"><i data-ic="logout"></i></button>
+    <button class="topbtn" data-action="open-ai" aria-label="Open AI assistant" title="AI assistant"><i data-ic="spark"></i></button>
+    <button class="topbtn topbar-logout" aria-label="Log out" title="Log out" data-action="logout"><i data-ic="logout"></i></button>
   </header>
 
   <!-- MAIN -->
@@ -138,16 +138,16 @@
 </div>
 
 <!-- AI -->
-<button class="ai-fab" id="aifab" data-action="open-ai"><i data-ic="spark" data-c="#fff" data-s="22"></i></button>
+<button class="ai-fab" id="aifab" data-action="open-ai" aria-label="Open AI assistant"><i data-ic="spark" data-c="#fff" data-s="22"></i></button>
 <div class="ai-panel" id="aipanel">
   <div class="ai-head">
     <div class="aicon"><i data-ic="spark" data-c="#fff" data-s="18"></i></div>
     <div><b>Grid Assistant</b><small>Reading your pipeline</small></div>
-    <button class="x" data-action="close-ai"><i data-ic="x"></i></button>
+    <button class="x" data-action="close-ai" aria-label="Close assistant"><i data-ic="x"></i></button>
   </div>
   <div class="ai-body" id="aibody"></div>
   <div class="ai-sugg" id="aisugg"></div>
-  <div class="ai-input"><input id="aiinput" placeholder="Ask about your pipeline…" data-on-keydown="ai-enter"><button data-action="ai-send"><i data-ic="send" data-c="#fff" data-s="18"></i></button></div>
+  <div class="ai-input"><input id="aiinput" placeholder="Ask about your pipeline…" data-on-keydown="ai-enter"><button data-action="ai-send" aria-label="Send"><i data-ic="send" data-c="#fff" data-s="18"></i></button></div>
 </div>
 
 <script type="module" src="/src/main.js"></script>

@@ -39,9 +39,9 @@ export function openLead(id){
   const lid=escAttr(l.id);
   $('#drawerbody').innerHTML=`
     <div class="dhead">
-      <button class="x" data-action="close-drawer">${ic('x')}</button>
+      <button class="x" data-action="close-drawer" aria-label="Close">${ic('x')}</button>
       <div class="dcat">${esc(l.cat)} · ${esc(l.city)}</div>
-      <h2>${esc(l.name)} ${l.hot?'🔥':''}</h2>
+      <h2>${esc(l.name)} ${l.hot?'<span class="hotchip">Hot</span>':''}</h2>
       <div class="dmeta">${pill(l.stage)} <span class="cat">★ ${esc(l.rating)} (${esc(l.reviewCount)})</span> ${scorePill(l.score)}</div>
       ${l.gaps&&l.gaps.length?`<div class="dmeta" style="margin-top:6px">${gapChips(l)}</div>`:''}
     </div>

@@ -13,7 +13,7 @@ import {renderCompliance} from './compliance.js';
 export function go(view){
   state.view=view;
   document.querySelectorAll('.view').forEach(v=>v.classList.toggle('active',v.dataset.view===view));
-  document.querySelectorAll('#nav a').forEach(a=>a.classList.toggle('active',a.dataset.view===view));
+  document.querySelectorAll('#nav a').forEach(a=>{const on=a.dataset.view===view;a.classList.toggle('active',on);if(on)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');});
   $('#crumb').textContent={dashboard:'Dashboard',crm:'CRM',finder:'Lead Finder',hunter:'Client Hunter',calendar:'Calendar',reps:'Sales Reps',compliance:'Compliance',settings:'Settings'}[view];
   render(view);
 }
