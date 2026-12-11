@@ -2,7 +2,7 @@
 -- GENERATED FILE — DO NOT EDIT BY HAND.
 -- This is a snapshot of the database as it looks after every file in supabase/migrations/ has run
 -- (the migrations are the single source of truth). Regenerate it with:   npm run schema
--- It was built from: 20261206050000_consent_suppression.sql
+-- It was built from: 20261211000000_opportunity_score.sql
 --
 -- Fresh project, no CLI:  paste this whole file into the Supabase SQL editor and run it ONCE.
 -- Fresh project, CLI:     don't use this file — run `supabase db push` (it applies the migrations).
@@ -197,7 +197,10 @@ CREATE TABLE public.leads (
     next_action_at timestamp with time zone,
     site_audit jsonb,
     owner_id uuid DEFAULT auth.uid() NOT NULL,
-    review_summary jsonb
+    review_summary jsonb,
+    opportunity_score integer,
+    opportunity_breakdown jsonb,
+    opportunity_score_version integer
 );
 
 --

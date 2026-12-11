@@ -3,7 +3,7 @@
 //   8 scouts search the live web -> the Teardown opens every proof link and removes weak leads ->
 //   3 judges score survivors -> all 12 vote alone -> all 12 final-check -> drafts for the top 3.
 // Nothing is ever sent: results are drafts the user copies. Winners can be added to the CRM.
-import {$,esc,escAttr,safeHref,hash} from './helpers.js';
+import {$,esc,escAttr,safeHref,hash,scorePill,opportunityLine} from './helpers.js';
 import {ic} from './icons.js';
 import {LEADS,addedProspects} from './state.js';
 import {sb,apiFetch,dbError} from './sb.js';
@@ -184,7 +184,10 @@ async function pipeline(r,brief){
   /* 5 — final check, swapping out leads the Teardown agrees are weak (max 3 rounds) */
   await runFinalChecks(r,brief);
 
-  /* 6 — first messages */
+  /* 6 — unified opportunity score for the finalists (no AI call — see server/opportunityScore.js) */
+  await runScoring(r);
+
+  /* 7 — first messages */
   r.step='Drafting the first messages…'; paint();
   await runDrafts(r,brief);
   r.outcome='found';
@@ -328,6 +331,23 @@ async function runFinalChecks(r,brief){
   r.topReason=code?`${n} of ${r.removed.length} removed leads: ${REMOVAL_LABEL[code]||code}.`:'';
 }
 
+// Unified opportunity score (Phase 2) for the finalists only — cheap and instant (no Claude call),
+// so it runs on every hunt. Sends back the judge scores and proof the server already gave us for
+// these leads, plus whether an earlier round raised an unresolved objection to one of them
+// (r.disagreement) — the server derives the actual score from these, never from a number we send.
+async function runScoring(r){
+  if(!r.top.length)return;
+  const disputed=new Set(r.disagreement.map(d=>d.leadId).filter(Boolean));
+  const payload=r.top.map(l=>({id:l.id,need:l.need,proof:l.proof,scores:l.scores||{},disputed:disputed.has(l.id)}));
+  try{
+    const d=await callStage(r,'score',{leads:payload});
+    (d.scores||[]).forEach(s=>{const l=r.top.find(x=>x.id===s.id); if(l)l.opportunity=s;});
+  }catch(e){
+    if(e===CANCEL)throw e;
+    r.notes.push("Could not compute the unified opportunity score ("+e.message+") — each lead's vote tally is still shown.");
+  }
+}
+
 async function runDrafts(r,brief){
   try{
     const d=await callStage(r,'draft',{brief,leads:r.top.map(slim)});
@@ -382,7 +402,10 @@ export function addHunterLead(i){
     email:/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(l.contact)?l.contact:null,status:'',siteAudit:null,socials:{},reviews:[],hot:false,
     score:Math.max(1,Math.min(100,Math.round(avg*10))),
     gaps:[{type:'hunter',tag:l.need.length>48?l.need.slice(0,47)+'…':l.need,sev:Math.min(1,avg/10)}],
-    gapSummary:l.need,demandSignal:null,stage:'new',rep:rep.id,notes,nextAction:'',nextActionAt:null};
+    gapSummary:l.need,demandSignal:null,stage:'new',rep:rep.id,notes,nextAction:'',nextActionAt:null,
+    // Unified opportunity score (Phase 2), from the server's 'score' stage (runScoring) — the
+    // legacy `score` above is untouched so existing sort/filter/assistant behavior doesn't change.
+    opportunityScore:l.opportunity?l.opportunity.score:null,opportunity:l.opportunity||null};
   addedProspects.add(sourceId); LEADS.push(nl); mark(); updateBadges();
   saveNewLead(nl,sourceId,'Added from Client Hunter — '+l.need);
 }
@@ -493,7 +516,7 @@ function renderTop(r){
     const sup=suppressionForContact(l)||(r.suppressed||{})[l.id];
     const d=r.drafts[l.id], added=alreadyInCRM('h_'+hash(leadKey(l)));
     return `<div class="card hcard"><div class="hrank">${i+1}</div><div style="flex:1;min-width:0">
-      <div style="display:flex;gap:10px;align-items:baseline;flex-wrap:wrap"><b style="font-family:var(--disp);font-size:16px">${esc(l.name)}</b><a href="${escAttr(safeHref(l.link))}" target="_blank" rel="noopener" style="font-size:12px">${esc(host(l.link))} ${ic('ext','#4D9FFF',12)}</a></div>
+      <div style="display:flex;gap:10px;align-items:baseline;flex-wrap:wrap"><b style="font-family:var(--disp);font-size:16px">${esc(l.name)}</b><a href="${escAttr(safeHref(l.link))}" target="_blank" rel="noopener" style="font-size:12px">${esc(host(l.link))} ${ic('ext','#4D9FFF',12)}</a>${l.opportunity?scorePill(l.opportunity.score,opportunityLine(l.opportunity)):''}</div>
       <div class="hrow2"><span class="hk">Why they'll pay</span>${esc(l.need)}</div>
       <div class="hrow2"><span class="hk">Proof</span><ul class="hlist">${l.proof.map(p=>`<li><a href="${escAttr(safeHref(p.url))}" target="_blank" rel="noopener">${esc(host(p.url))}</a> — ${esc(p.shows)} <span style="color:var(--dim)">(${esc(p.date||'undated')})</span></li>`).join('')}</ul></div>
       <div class="hrow2"><span class="hk">Vote</span>${esc(l.points)} points · ${esc(l.yes)} of ${esc(l.of)} said yes${l.scores?` · judges: ${JUDGES.filter(j=>l.scores[j.id]!=null).map(j=>`${j.name} ${esc(l.scores[j.id])}`).join(', ')}`:''}</div>

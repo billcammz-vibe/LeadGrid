@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { detectGaps, gapSummary, demandSignal, scoreFor, inferCategory, complaintTheme, MIN_REVIEWS, money, isValued, esc, escAttr, safeHref, safeColor } from '../src/helpers.js';
+import { detectGaps, gapSummary, demandSignal, scoreFor, applyOpportunity, scorePill, opportunityLine, opportunityDims, inferCategory, complaintTheme, MIN_REVIEWS, money, isValued, esc, escAttr, safeHref, safeColor } from '../src/helpers.js';
 import { SETTINGS, DEFAULT_GAP_WEIGHTS } from '../src/state.js';
 
 // A business that qualifies as a lead: phone, enough reviews, and complaint reviews attached.
@@ -201,6 +201,47 @@ describe('scoreFor', () => {
   it('handles a null rating and zero reviews without NaN', () => {
     const s = scoreFor({ gaps: [{ sev: 0.6 }], rating: null, reviewCount: 0 });
     expect(Number.isInteger(s)).toBe(true);
+  });
+});
+
+describe('applyOpportunity', () => {
+  it('sets opportunityScore and opportunity without touching the legacy score', () => {
+    const b = lead({ gaps: [{ type: 'unanswered', sev: 0.6 }], score: 42 });
+    applyOpportunity(b);
+    expect(b.score).toBe(42); // untouched — legacy field preserved exactly
+    expect(typeof b.opportunityScore).toBe('number');
+    expect(b.opportunity).toMatchObject({ source: 'finder', preliminary: true });
+  });
+
+  it('is preliminary and names what Finder cannot verify (fit, timing)', () => {
+    const b = lead({ gaps: [] });
+    applyOpportunity(b);
+    expect(b.opportunity.preliminary).toBe(true);
+    expect(b.opportunity.breakdown.businessFit.confidence).toBe(0);
+    expect(b.opportunity.breakdown.timingSignals.confidence).toBe(0);
+  });
+});
+
+describe('scorePill / opportunityLine / opportunityDims', () => {
+  it('scorePill includes an optional title attribute, escaped', () => {
+    expect(scorePill(80)).not.toContain('title=');
+    expect(scorePill(80, 'He said "hi"')).toContain('title="He said &quot;hi&quot;"');
+  });
+
+  it('opportunityLine is empty for no breakdown, and names the category + preliminary flag otherwise', () => {
+    expect(opportunityLine(null)).toBe('');
+    const b = lead({ gaps: [{ type: 'unanswered', sev: 0.6 }] });
+    applyOpportunity(b);
+    const line = opportunityLine(b.opportunity);
+    expect(line).toContain(b.opportunity.category);
+    expect(line).toContain('preliminary');
+  });
+
+  it('opportunityDims lists all five dimensions with human labels', () => {
+    const b = lead({ gaps: [{ type: 'unanswered', sev: 0.6 }] });
+    applyOpportunity(b);
+    const dims = opportunityDims(b.opportunity);
+    for (const label of ['Fit', 'Opportunity', 'Evidence', 'Commercial', 'Timing']) expect(dims).toContain(label);
   });
 });
 

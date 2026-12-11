@@ -2,7 +2,7 @@
 // that have a phone number, plenty of reviews, and a review complaining nobody replied / answered /
 // let them book — then adds them to the CRM. Also owns the low-level searchPlaces() and auditWebsite()
 // proxy calls.
-import {$,esc,escAttr,scorePill,placeToBusiness,gapChips,MIN_REVIEWS} from './helpers.js';
+import {$,esc,escAttr,scorePill,opportunityLine,placeToBusiness,gapChips,MIN_REVIEWS} from './helpers.js';
 import {ic} from './icons.js';
 import {SETTINGS,GAP_TYPES,addedProspects,state,setLivePool,LEADS} from './state.js';
 import {apiFetch,dbError} from './sb.js';
@@ -127,7 +127,8 @@ function renderFinderResults(res,area){
   let rows=res.slice();
   if(state.finderCat)rows=rows.filter(p=>p.cat===state.finderCat);
   if(state.finderGap)rows=rows.filter(p=>p.gaps.some(g=>g.type===state.finderGap));
-  rows.sort((a,b)=>sort==='rating'?(b.rating||0)-(a.rating||0):sort==='reviews'?(b.reviewCount||0)-(a.reviewCount||0):b.score-a.score);
+  const scoreOf=p=>p.opportunityScore!=null?p.opportunityScore:p.score;
+  rows.sort((a,b)=>sort==='rating'?(b.rating||0)-(a.rating||0):sort==='reviews'?(b.reviewCount||0)-(a.reviewCount||0):scoreOf(b)-scoreOf(a));
   const chip=(on,label,count,action,id)=>`<button class="chip ${on?'on':''}" data-action="${action}" data-id="${escAttr(id)}">${label} <span style="opacity:.6">${count}</span></button>`;
   out.innerHTML=`<div style="margin:6px 2px 12px;color:var(--muted);font-size:13px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">${res.length} flagged of ${scanned} scanned in ${esc(area||'your area')} <span class="pill" style="background:#22C55E1a;color:#22C55E"><span class="d" style="background:#22C55E"></span>live · Google Places</span></div>
     ${cats.length>1?`<div class="filterrow" style="margin-bottom:8px">${chip(!state.finderCat,'All types',res.length,"finder-cat",'')}${cats.map(c=>chip(c===state.finderCat,esc(c),res.filter(p=>p.cat===c).length,"finder-cat",c)).join('')}</div>`:''}
@@ -137,13 +138,13 @@ function renderFinderResults(res,area){
       <span style="font-size:12px;color:var(--dim)">Sort</span>
       <div class="seg">${[['score','Score'],['rating','Rating'],['reviews','Reviews']].map(([k,l])=>`<button class="${sort===k?'on':''}" data-action="finder-sort" data-id="${k}">${l}</button>`).join('')}</div>
     </div>
-    <div class="tblwrap"><table class="tbl"><thead><tr><th>Business</th><th>Category</th><th>Phone</th><th>Rating</th><th>What reviewers say</th><th>Score</th><th></th></tr></thead><tbody>
+    <div class="tblwrap"><table class="tbl"><thead><tr><th>Business</th><th>Category</th><th>Phone</th><th>Rating</th><th>What reviewers say</th><th>Opportunity</th><th></th></tr></thead><tbody>
     ${rows.map(p=>{const i=res.indexOf(p);return `<tr><td><div class="biz"><b>${esc(p.name)}</b><small>${esc(p.city||'')} · ${esc(p.phone||'no phone')}</small></div></td>
       <td class="nowrap" style="font-size:12px;color:var(--muted)">${esc(p.cat)}</td>
       <td class="nowrap mono" style="font-size:12px"><a href="tel:${esc(p.phone).replace(/[^+\d]/g,'')}">${esc(p.phone)}</a></td>
       <td class="mono nowrap">★ ${esc(p.rating||'—')} · ${esc(p.reviewCount||0)}</td>
       <td>${gapChips(p)}${(p.reviews||[]).filter(r=>r.complaint).slice(0,2).map(r=>`<div class="fquote" title="${escAttr((r.author||'')+' · '+(r.time||''))}">“${esc(r.text.length>150?r.text.slice(0,149)+'…':r.text)}” <span>${'★'.repeat(Math.max(0,Math.min(5,Math.round(+r.rating||0))))}</span></div>`).join('')}</td>
-      <td>${scorePill(p.score)}</td>
+      <td>${scorePill(scoreOf(p),opportunityLine(p.opportunity))}</td>
       <td><button class="btn ghost" id="add-${i}" data-action="add-finder" data-id="${i}" style="padding:6px 12px">${ic('plus')} Add</button></td></tr>`;}).join('')}
     </tbody></table></div>`;
 }

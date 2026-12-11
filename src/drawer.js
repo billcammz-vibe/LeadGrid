@@ -1,5 +1,5 @@
 // Lead detail drawer + the shared confirm modal.
-import {$,leadById,repById,pill,scorePill,gapChips,esc,escAttr,safeHref,timeAgo} from './helpers.js';
+import {$,leadById,repById,pill,scorePill,opportunityLine,opportunityDims,gapChips,esc,escAttr,safeHref,timeAgo} from './helpers.js';
 import {STAGES,SETTINGS} from './state.js';
 import {ic} from './icons.js';
 import {aiScaffold,renderAI,setCurLead,regenEmail,refreshReviewSummary,sendGmail,sendDefault,copyEmail,checkEmailFooter} from './outreach.js';
@@ -42,7 +42,7 @@ export function openLead(id){
       <button class="x" data-action="close-drawer" aria-label="Close">${ic('x')}</button>
       <div class="dcat">${esc(l.cat)} · ${esc(l.city)}</div>
       <h2>${esc(l.name)} ${l.hot?'<span class="hotchip">Hot</span>':''}</h2>
-      <div class="dmeta">${pill(l.stage)} <span class="cat">★ ${esc(l.rating)} (${esc(l.reviewCount)})</span> ${scorePill(l.score)}</div>
+      <div class="dmeta">${pill(l.stage)} <span class="cat">★ ${esc(l.rating)} (${esc(l.reviewCount)})</span> ${scorePill(l.opportunityScore!=null?l.opportunityScore:l.score,opportunityLine(l.opportunity))}</div>
       ${l.gaps&&l.gaps.length?`<div class="dmeta" style="margin-top:6px">${gapChips(l)}</div>`:''}
     </div>
     <div class="dbody">
@@ -80,7 +80,8 @@ export function openLead(id){
       </div>
       <div class="dsec"><div class="st">Details</div>
         <div class="kv2">
-          <div><div class="k">Sales score</div><div class="v">${scorePill(l.score)}</div></div>
+          <div><div class="k">Opportunity score</div><div class="v">${scorePill(l.opportunityScore!=null?l.opportunityScore:l.score,opportunityLine(l.opportunity))}${l.opportunityScore==null?'<div style="color:var(--dim);font-size:11px;margin-top:2px">Legacy sales score — open and re-save this lead to compute a breakdown.</div>':''}</div></div>
+          ${l.opportunity?`<div><div class="k">Breakdown</div><div class="v" style="font-size:12.5px;line-height:1.6">${esc(l.opportunity.category)}${l.opportunity.preliminary?' <span style="color:var(--dim)">(preliminary)</span>':''}<br><span style="color:var(--dim)">${esc(l.opportunity.explanation)}</span><br><span class="mono" style="color:var(--dim);font-size:11px">${esc(opportunityDims(l.opportunity))}</span></div></div>`:''}
           <div><div class="k">Owner / Rep</div><div class="v">${r?esc(r.name):'Unassigned'}</div></div>
           <div><div class="k">Phone</div><div class="v mono">${esc(l.phone||'—')}</div></div>
           <div><div class="k">Address</div><div class="v" style="font-size:12.5px">${esc(l.street||'—')}, ${esc(l.city)} ${esc(l.postal||'')}</div></div>

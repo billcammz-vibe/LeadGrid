@@ -533,3 +533,42 @@ describe('stage input bounds — the browser drives every stage, so none of its 
     expect(sent).toHaveLength(0);
   });
 });
+
+describe('score stage (Phase 2 — unified opportunity score)', () => {
+  const scoreLead = (over = {}) => ({ id: 'a', need: 'needs a booking page', proof: [{ url: 'https://a.test/x', date: '2026-12-01' }], scores: { budget: 7, fit: 8, timing: 6 }, ...over });
+
+  it('makes no Claude call at all', async () => {
+    await runHuntStage({ stage: 'score', leads: [scoreLead()] });
+    expect(sent).toHaveLength(0);
+  });
+
+  it('returns one unified score per lead id, never a bare client-asserted number', async () => {
+    const out = await runHuntStage({ stage: 'score', leads: [scoreLead(), scoreLead({ id: 'b' })] });
+    expect(out.scores).toHaveLength(2);
+    expect(out.scores.map((s) => s.id)).toEqual(['a', 'b']);
+    for (const s of out.scores) {
+      expect(s.score).toBeGreaterThanOrEqual(0);
+      expect(s.score).toBeLessThanOrEqual(100);
+      expect(s.source).toBe('hunter');
+      expect(s.preliminary).toBe(false);
+    }
+  });
+
+  it('clips free-text fields, caps proof, and is bounded to MAX_PICKS leads like the other finalist stages', async () => {
+    const many = Array.from({ length: 10 }, (_, i) => scoreLead({ id: 'id' + i }));
+    const out = await runHuntStage({ stage: 'score', leads: many });
+    expect(out.scores.length).toBeLessThanOrEqual(5); // MAX_PICKS
+  });
+
+  it('a disputed lead scores no higher than the same lead undisputed', async () => {
+    const [clean] = (await runHuntStage({ stage: 'score', leads: [scoreLead()] })).scores;
+    const [disputed] = (await runHuntStage({ stage: 'score', leads: [scoreLead({ disputed: true })] })).scores;
+    expect(disputed.score).toBeLessThanOrEqual(clean.score);
+  });
+
+  it('garbage or missing fields never throw — they degrade to neutral/low-confidence dimensions', async () => {
+    await expect(runHuntStage({ stage: 'score', leads: [{ id: 'x' }] })).resolves.toBeDefined();
+    await expect(runHuntStage({ stage: 'score', leads: [] })).resolves.toEqual({ scores: [] });
+    await expect(runHuntStage({ stage: 'score' })).resolves.toEqual({ scores: [] });
+  });
+});

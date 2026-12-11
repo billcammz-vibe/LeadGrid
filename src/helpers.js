@@ -9,6 +9,7 @@
 // written in this repo may be interpolated raw.
 import {ic} from './icons.js';
 import {stageOf,LEADS,REPS,POOL,livePool,state,gapOf,SETTINGS} from './state.js';
+import {scoreFromFinder} from './opportunityScore.js';
 
 export const $=s=>document.querySelector(s);
 // Dollars, or an em dash when there is no value (null / undefined / blank / not a number) — a lead
@@ -94,6 +95,15 @@ export function scoreFor(b){
   const severity=Math.min(gaps.reduce((s,g)=>s+g.sev,0),1);
   return Math.max(1,Math.min(100,Math.round(100*severity*demandSignal(b))));
 }
+// Unified opportunity score (Phase 2): computed ALONGSIDE the legacy `score` above, never instead
+// of it — existing sorting/filtering/the assistant keep reading `score` unchanged until a lead has
+// been through this. Finder's estimate is always `preliminary:true` (see src/opportunityScore.js);
+// a Hunter-sourced lead gets its real one from the server instead (src/hunter.js's 'score' stage).
+export function applyOpportunity(b){
+  b.opportunity=scoreFromFinder(b);
+  b.opportunityScore=b.opportunity.score;
+  return b;
+}
 // One-line "why flagged" string, e.g. "No website · 4.6★ · 82 reviews". Leads with the gap tags,
 // then appends rating/review context that isn't already spoken for by a gap.
 export function gapSummary(b){
@@ -110,7 +120,21 @@ export function gapChips(b){
   return `<div class="gapchips">${gaps.map(g=>{const c=(gapOf(g.type)||{}).color||'#94A6BF';
     return `<span class="pill" style="background:${c}1a;color:${c};font-size:11px"><span class="d" style="background:${c}"></span>${esc(g.tag)}</span>`;}).join('')}</div>`;
 }
-export function scorePill(s){s=Math.max(0,Math.min(100,Math.round(Number(s)||0)));const c=scoreColor(s);return `<span class="scorepill"><span class="sbar"><i style="width:${s}%;background:${c}"></i></span><b style="color:${c}">${s}</b></span>`;}
+export function scorePill(s,title){s=Math.max(0,Math.min(100,Math.round(Number(s)||0)));const c=scoreColor(s);return `<span class="scorepill"${title?` title="${escAttr(title)}"`:''}><span class="sbar"><i style="width:${s}%;background:${c}"></i></span><b style="color:${c}">${s}</b></span>`;}
+// One line summarising the unified opportunity score (Phase 2): category, confidence caveat, and the
+// deterministic explanation already built by scoreOpportunity() (server/opportunityScore.js /
+// src/opportunityScore.js) — never AI-written prose.
+export function opportunityLine(o){
+  if(!o)return'';
+  const conf=o.confidence<0.35?' · low confidence so far':'';
+  return `${o.category}${o.preliminary?' (preliminary)':''}${conf} — ${o.explanation}`;
+}
+// Compact dimension list, e.g. "Fit 70 · Opportunity 80 · Evidence 55 · Commercial 65 · Timing 60".
+export function opportunityDims(o){
+  if(!o||!o.breakdown)return'';
+  const label={businessFit:'Fit',verifiedOpportunity:'Opportunity',evidenceQuality:'Evidence',commercialPotential:'Commercial',timingSignals:'Timing'};
+  return Object.entries(o.breakdown).map(([k,d])=>`${label[k]||k} ${d.adjusted}`).join(' · ');
+}
 export function socialIcons(b){const so=b.socials||{},it=[];
   if(so.instagram)it.push(`<a class="sic" href="${escAttr('https://instagram.com/'+encodeURIComponent(String(so.instagram).replace('@','')))}" target="_blank" rel="noopener" title="Instagram${so.instagramSource==='search'?' (found via search — unverified)':''}">${ic('instagram',so.instagramSource==='search'?'#8B6FB8':'#C084FC',15)}</a>`);
   if(so.facebook)it.push(`<a class="sic" href="${escAttr('https://facebook.com/'+String(so.facebook).replace(/^\/+/,''))}" target="_blank" rel="noopener" title="Facebook${so.facebookSource==='search'?' (found via search — unverified)':''}">${ic('facebook',so.facebookSource==='search'?'#3D6690':'#4D9FFF',15)}</a>`);
@@ -195,6 +219,7 @@ export function placeToBusiness(p,queryCat){
   b.gapSummary=gapSummary(b);
   b.demandSignal=demandSignal(b);
   b.score=scoreFor(b);
+  applyOpportunity(b);
   return b;
 }
 

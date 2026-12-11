@@ -30,11 +30,14 @@ Browser drives it stage-by-stage (`src/hunter.js` → `POST /api/hunt`) so each 
 4. **3 judges** score survivors 1–10 on budget / fit / timing.
 5. **12 ballots** — the 8 scouts + Teardown + 3 judges each cast an independent top-3 (separate calls, shuffled order, a scout's own lead demoted if ranked first). Tallied 3/2/1.
 6. **Final confidence check** — all 12 asked "would you stake your name on these three paying?"; any "no" must name the lead + reason, Teardown rules on it, a lead it agrees is weak is swapped (max 3 rounds). Unresolved dissent is shown to the user unedited.
-7. **Drafts** for the winners (<90 words, facts from proof only). Nothing is posted or sent.
+7. **Opportunity score** — a non-AI stage computes each finalist's unified opportunity score (see "Opportunity score" below). No model call.
+8. **Drafts** for the winners (<90 words, facts from proof only). Nothing is posted or sent.
 
 Every stage answers through a tool call with a server-validated JSON schema (one retry quoting the validation error), never free-text parsing.
 
 **Research modes** — the browser's Hunter view has a Quick / Standard / Deep selector (Standard by default). A mode never names a model directly; it only picks between the two tiers `server/config.js` already resolves (see `server/researchModes.js`): Quick runs every stage on the cheap tier and skips the extra scout-retry rounds; Standard is the long-standing default (scouts/ruling/drafts on the strong tier, the high-volume checks on the cheap one, up to 2 extra scout rounds); Deep runs every stage on the strong tier. `HUNTER_MODEL`/`HUNTER_CHEAP_MODEL` env overrides apply unchanged in every mode. No mode skips a scout, judge, ballot, the provenance check, or the final confidence check — only model tier and scout-retry budget vary. The mode travels with every stage call (`runId` and `mode` both ride along with each `/api/hunt` request) and the server echoes back the resolved mode on every response.
+
+**Opportunity score** — a unified 0–100 score, alongside (never replacing) the legacy `leads.score`, combining five weighted dimensions (verified opportunity 25, business fit 20, evidence quality 20, commercial potential 20, timing signals 15 — see `server/opportunityScore.js` for the full rationale). One formula, mirrored into `src/opportunityScore.js` the same way `server/researchModes.js`'s round cap is mirrored into `src/hunter.js`, since `server/` (Node) and `src/` (browser) can't share code directly. Finder computes a `preliminary: true` estimate client-side the moment a business is shaped (`src/helpers.js`'s `applyOpportunity()`) — its business-fit and timing dimensions are always reported at zero confidence, since Finder has no ICP model and no freshness signal. Client Hunter computes the real one **server-side**, in a new non-AI `score` stage (`server/hunter.js`) that turns the finalists' already-verified judge scores, proof, and dispute status into the five dimensions — the browser only relays numbers the server already gave it; it can never set the final score to anything of its own choosing. Every dimension carries its own confidence (0–1); a zero-confidence dimension is pulled to the neutral midpoint and can't push the score up or down. Stored in `leads.opportunity_score` / `opportunity_breakdown` (jsonb) / `opportunity_score_version`, all nullable, never backfilled for historical rows.
 
 **What this doesn't prove:** no measured precision/recall yet. Teardown reads at most ~1,800 chars/page and can be fooled. Sites that block automated fetches get removed as unverifiable even if the lead is real. All 12 voters are the same underlying model in different roles, so errors are correlated.
 
@@ -67,9 +70,9 @@ LLM output that drives behavior goes through forced tool use + schema validation
 
 ## Layout
 
-- `src/` — SPA modules: `finder.js`, `drawer.js`, `crm.js`, `dashboard.js`, `calendar.js`, `hunter.js`, `assistant.js`, `outreach.js`, `compliance.js`, `suppress.js`, `router.js`, `sb.js` (Supabase client), `state.js`, `helpers.js` (escaping), `scrub.js`, `usage.js`.
+- `src/` — SPA modules: `finder.js`, `drawer.js`, `crm.js`, `dashboard.js`, `calendar.js`, `hunter.js`, `opportunityScore.js` (Finder's preliminary opportunity score — mirrors `server/opportunityScore.js`), `assistant.js`, `outreach.js`, `compliance.js`, `suppress.js`, `router.js`, `sb.js` (Supabase client), `state.js`, `helpers.js` (escaping), `scrub.js`, `usage.js`.
 - `api/` — thin Vercel handlers (one per route) that call into `server/`.
-- `server/` — shared backend logic: `safeFetch.js`, `requireAuth.js`, `hunter.js`, `researchModes.js` (Quick/Standard/Deep mode → model-tier mapping), `extractSocials.js`, `siteAudit.js`, `placesSearch.js`, `geocode.js`, `summarizeReviews.js`, `generateEmail.js`, `assistant.js`, `compliance.js`, `suppression.js`, `cache.js`, `usage.js`, `observe.js`, `scrub.js`, `logger.js`, `config.js`, `schema.js`.
+- `server/` — shared backend logic: `safeFetch.js`, `requireAuth.js`, `hunter.js`, `researchModes.js` (Quick/Standard/Deep mode → model-tier mapping), `opportunityScore.js` (unified score formula + Hunter adapter), `extractSocials.js`, `siteAudit.js`, `placesSearch.js`, `geocode.js`, `summarizeReviews.js`, `generateEmail.js`, `assistant.js`, `compliance.js`, `suppression.js`, `cache.js`, `usage.js`, `observe.js`, `scrub.js`, `logger.js`, `config.js`, `schema.js`.
 - `supabase/migrations/` — schema source of truth, numbered/timestamped.
 - `tests/` — Vitest; mirrors `server/`/`src/` modules by name (e.g. `safeFetch.test.js`, `requireAuth.test.js`, `hunter.test.js`).
 - `docs/SETUP.md` — credentials, migrations, deployment. `docs/COMPLIANCE.md` — outreach compliance scope.
@@ -104,6 +107,8 @@ CI (GitHub Actions, Node 22): lint → schema check → test → build.
 - Compliance gaps: no automatic unsubscribe-mailbox reading, no integrated send provider (suppression list only covers drafting, not delivery).
 - Failed optimistic writes leave the UI ahead of the database instead of rolling back.
 - DOM views (`src/*.js`) and RLS policies aren't exercised in CI — a jsdom harness exists only as ad-hoc checks, and policies are untested against a live database.
+- Opportunity-score weights (`server/opportunityScore.js`) are a reasoned starting point, not fitted to any won/lost outcome data — none exists yet (same root cause as the Hunter eval-set gap above).
+- A Finder-origin lead and an independently Hunter-discovered lead for the same real business are not reconciled/merged — each gets its own row and its own opportunity score.
 
 ## Working conventions
 
@@ -160,4 +165,4 @@ Report: (1) what LeadGrid currently does, (2) what is already implemented from t
 
 Stop after completing the audit and roadmap. Wait for explicit user approval before implementing anything.
 
-**Status:** Phase 0 audit complete (`docs/LEADGRID_UPGRADE_PLAN.md`). Phase 1 (AI research modes and cost optimization — see the "Research modes" note under Client Hunter pipeline above, and `server/researchModes.js`) is complete; its outcome and any deviations are recorded in that same doc's "Phase 1" section. Phase 2 has not started — wait for explicit approval before starting it.
+**Status:** Phase 0 audit complete (`docs/LEADGRID_UPGRADE_PLAN.md`). Phase 1 (AI research modes and cost optimization — see the "Research modes" note under Client Hunter pipeline above, and `server/researchModes.js`) is complete. Phase 2 (unified opportunity scoring — see the "Opportunity score" note below, and `server/opportunityScore.js`) is complete; its outcome and any deviations are recorded in `docs/LEADGRID_UPGRADE_PLAN.md`'s "Phase 2" section. Phase 3 has not started — wait for explicit approval before starting it.

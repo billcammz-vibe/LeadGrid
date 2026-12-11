@@ -1,5 +1,5 @@
 // CRM view: table + kanban of the current rep's leads.
-import {$,visibleLeads,money,repById,scorePill,socialIcons,gapChips,esc,escAttr,safeHref} from './helpers.js';
+import {$,visibleLeads,money,repById,scorePill,opportunityLine,socialIcons,gapChips,esc,escAttr,safeHref} from './helpers.js';
 import {STAGES,stageOf,state,crmView,setCrmView,crmFilter,setCrmFilter} from './state.js';
 import {ic} from './icons.js';
 import {delegate} from './actions.js';
@@ -22,9 +22,10 @@ export function renderCRM(){
 
   let body;
   if(crmView==='table'){
-    const rows=[...ls].sort((a,b)=>b.score-a.score);
+    const scoreOf=l=>l.opportunityScore!=null?l.opportunityScore:l.score;
+    const rows=[...ls].sort((a,b)=>scoreOf(b)-scoreOf(a));
     body=`<div class="tblwrap"><table class="tbl crm-tbl"><thead><tr>
-      <th>Business name</th><th>Address</th><th>City</th><th>Prov.</th><th>Website</th><th>Email</th><th>Postal</th><th>Phone</th><th>Socials</th><th>Reviews</th><th>Gaps</th><th>Sales score</th><th></th>
+      <th>Business name</th><th>Address</th><th>City</th><th>Prov.</th><th>Website</th><th>Email</th><th>Postal</th><th>Phone</th><th>Socials</th><th>Reviews</th><th>Gaps</th><th>Opportunity</th><th></th>
     </tr></thead><tbody>
       ${rows.map(l=>`<tr tabindex="0" data-action="open-lead" data-id="${escAttr(l.id)}">
         <td><div class="biz"><b><span class="sdot" style="background:${stageOf(l.stage).color}" title="${stageOf(l.stage).name}"></span>${esc(l.name)} ${l.hot?'<span class="hotchip">Hot</span>':''}</b>${l.website?'':'<small><span class="nowww">no website</span></small>'}</div></td>
@@ -38,7 +39,7 @@ export function renderCRM(){
         <td>${socialIcons(l)}</td>
         <td class="mono nowrap">★ ${esc(l.rating)} · ${esc(l.reviewCount)}</td>
         <td>${gapChips(l)}</td>
-        <td>${scorePill(l.score)}</td>
+        <td>${scorePill(scoreOf(l),opportunityLine(l.opportunity))}</td>
         <td><button class="rowdel" title="Delete lead" data-action="delete-lead" data-id="${escAttr(l.id)}">${ic('trash','',15)}</button></td>
       </tr>`).join('')}
     </tbody></table></div>`;

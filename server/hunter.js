@@ -2,7 +2,8 @@
 // time limit. The browser (src/hunter.js) drives the stages in order:
 //   scout (x8, live web search) -> teardown (opens every proof link, removes weak leads) ->
 //   judge (x3: budget / fit / timing) -> vote (x12, independent) -> final (x12) -> ruling
-//   (Teardown rules on any "no") -> draft (first messages for the winners).
+//   (Teardown rules on any "no") -> score (unified opportunity score, no AI call) -> draft
+//   (first messages for the winners).
 // Nothing is ever sent or posted — this only reads public pages and drafts text. The Anthropic key
 // stays server-side. Every stage returns plain JSON.
 const { safeFetch } = require('./safeFetch');
@@ -11,6 +12,7 @@ const { trackUsage } = require('./usage');
 const { cleanSender, complianceFooter, withFooter } = require('./compliance');
 const { strongModel, cheapModel } = require('./config');
 const { resolveMode, tierFor, extraRoundsFor } = require('./researchModes');
+const { scoreFromHunter } = require('./opportunityScore');
 const Anthropic = require('@anthropic-ai/sdk');
 const AnthropicClient = Anthropic.default || Anthropic;
 
@@ -505,6 +507,27 @@ async function rulingStage({ brief, leads: rawLeads, objections: rawObjections, 
   };
 }
 
+// Unified opportunity score for the finalists, right before drafting. No Claude call: it is a pure
+// function (server/opportunityScore.js) of fields the pipeline already produced and verified in
+// earlier stages — the browser is only relaying numbers the server itself already gave it, never
+// submitting a final score of its own choosing.
+async function scoreStage({ leads: rawLeads }) {
+  const list = (Array.isArray(rawLeads) ? rawLeads : []).slice(0, MAX_PICKS).filter((l) => l && typeof l === 'object');
+  const numOrNull = (v) => (Number.isFinite(+v) ? +v : null);
+  const scores = list.map((l) => {
+    const proof = (Array.isArray(l.proof) ? l.proof : []).slice(0, 4).filter((p) => p && typeof p === 'object')
+      .map((p) => ({ url: clip(p.url, 300), date: clip(p.date, 20) }));
+    const raw = (l.scores && typeof l.scores === 'object') ? l.scores : {};
+    const result = scoreFromHunter({
+      need: clip(l.need, 240), proof,
+      scores: { budget: numOrNull(raw.budget), fit: numOrNull(raw.fit), timing: numOrNull(raw.timing) },
+      disputed: l.disputed === true,
+    });
+    return { id: clip(l.id, 80), ...result };
+  });
+  return { scores };
+}
+
 const words = (s) => String(s || '').trim().split(/\s+/).filter(Boolean).length;
 
 async function draftStage({ brief, leads: rawLeads, mode }) {
@@ -546,6 +569,7 @@ const STAGES = {
   vote: voteStage,
   final: finalStage,
   ruling: rulingStage,
+  score: scoreStage,
   draft: draftStage,
 };
 

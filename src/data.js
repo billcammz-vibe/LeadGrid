@@ -5,7 +5,7 @@
 // something the database refused. No realtime multi-tab sync: this is a single-owner tool.
 import {sb,dbError,apiFetch} from './sb.js';
 import {LEADS,REPS,EVENTS,HISTORY,addedProspects,state,stageOf,SETTINGS} from './state.js';
-import {leadById,prospectById,detectGaps,gapSummary,demandSignal,scoreFor,money} from './helpers.js';
+import {leadById,prospectById,detectGaps,gapSummary,demandSignal,scoreFor,applyOpportunity,money} from './helpers.js';
 import {addHistory,dbHistoryToClient,dropHistoryFor,removeHistoryRow} from './history.js';
 import {updateBadges,render} from './router.js';
 import {closeDrawer,openLead} from './drawer.js';
@@ -23,16 +23,22 @@ export function dbLeadToClient(row){
     demandSignal:row.demand_signal!=null?+row.demand_signal:null,
     stage:row.stage,rep:row.rep_id,
     notes:row.notes||'',nextAction:row.next_action||'',nextActionAt:row.next_action_at||null,
+    opportunityScore:row.opportunity_score!=null?row.opportunity_score:null,
+    opportunity:row.opportunity_breakdown||null,
     _enrichChecked:row.enrich_checked,_enrichOk:row.enrich_ok,_enrichNote:row.enrich_note,
     createdAt:row.created_at,updatedAt:row.updated_at};
   // Rows created before the gap columns existed store gaps as NULL — analyse them from the
   // fields we do have (website/rating/review_count/status) so the CRM shows the same tags and
   // score as a freshly-found lead. Recomputed each load; persisted next time the lead is saved.
+  // Never backfills opportunity scores for pre-existing rows that already have gaps analysed but
+  // predate Phase 2 — those simply have no opportunity score until next re-saved (no fabricated
+  // history), but a lead whose gaps we're recomputing anyway gets one for free, same pass.
   if(l.gaps==null){
     l.gaps=detectGaps(l);
     l.gapSummary=gapSummary(l);
     l.demandSignal=demandSignal(l);
     l.score=scoreFor(l);
+    if(l.opportunity==null)applyOpportunity(l);
   }
   return l;
 }
@@ -45,6 +51,9 @@ export function clientLeadToDb(l){
     socials:l.socials||{},reviews:l.reviews||[],review_summary:l.reviewSummary||null,hot:!!l.hot,score:l.score,
     gaps:l.gaps||[],gap_summary:l.gapSummary||null,
     demand_signal:l.demandSignal!=null?l.demandSignal:null,
+    opportunity_score:l.opportunityScore!=null?l.opportunityScore:null,
+    opportunity_breakdown:l.opportunity||null,
+    opportunity_score_version:l.opportunity&&l.opportunity.version!=null?l.opportunity.version:null,
     stage:l.stage,notes:l.notes||null,next_action:l.nextAction||null,next_action_at:l.nextActionAt||null,
     rep_id:l.rep||null,
     enrich_checked:!!l._enrichChecked,enrich_ok:l._enrichOk==null?null:!!l._enrichOk,enrich_note:l._enrichNote||null};
@@ -164,8 +173,9 @@ export async function auditLeadSite(id){
     return;
   }
   l.gaps=detectGaps(l); l.gapSummary=gapSummary(l); l.demandSignal=demandSignal(l); l.score=scoreFor(l);
+  applyOpportunity(l);
   addHistory(id,'note',l.siteAudit.issues&&l.siteAudit.issues.length?('Site check: '+l.siteAudit.issues.join(', ')):'Site check: no issues found',{});
-  sb.from('leads').update({site_audit:l.siteAudit,gaps:l.gaps,gap_summary:l.gapSummary,demand_signal:l.demandSignal,score:l.score}).eq('id',id)
+  sb.from('leads').update({site_audit:l.siteAudit,gaps:l.gaps,gap_summary:l.gapSummary,demand_signal:l.demandSignal,score:l.score,opportunity_score:l.opportunityScore,opportunity_breakdown:l.opportunity}).eq('id',id)
     .then(({error})=>{if(error)dbError('Failed to save site audit — '+error.message);});
   if(state.view==='crm')renderCRM();
   if(document.querySelector('#drawer.open'))openLead(id);
