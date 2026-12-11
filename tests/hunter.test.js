@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, afterAll, vi } from 'vitest';
-import { loadFresh } from './support/cjs.js';
+import { loadFresh, req, abs } from './support/cjs.js';
 
 /* ------------------------------------------------------------------------------------------
    The Anthropic client and the network are replaced with scripted fakes. Nothing here talks to
@@ -38,7 +38,11 @@ const loaded = loadFresh('server/hunter.js', {
 const { runHuntStage, SCOUTS, internals: { normUrl, clip } } = loaded.mod;
 afterAll(() => loaded.restore());
 
-beforeEach(() => { script = []; sent = []; pages = {}; fetched = []; process.env.ANTHROPIC_API_KEY = 'test-key'; delete process.env.HUNTER_MODEL; delete process.env.CLAUDE_MODEL; });
+beforeEach(() => {
+  script = []; sent = []; pages = {}; fetched = []; process.env.ANTHROPIC_API_KEY = 'test-key';
+  delete process.env.HUNTER_MODEL; delete process.env.CLAUDE_MODEL;
+  delete process.env.HUNTER_CHEAP_MODEL; delete process.env.CLAUDE_CHEAP_MODEL;
+});
 
 const brief = { offer: 'Booking websites for local clinics', price: '$2k', idealClient: 'Dental clinics', area: 'Toronto' };
 
@@ -401,6 +405,91 @@ describe('the structured-output loop (ask)', () => {
   it('fails clearly when the API key is missing', async () => {
     delete process.env.ANTHROPIC_API_KEY;
     await expect(runHuntStage({ stage: 'judge', brief, judge: 'fit', leads: [{ id: 'a', name: 'A', link: 'u', need: 'n', contact: 'c' }] })).rejects.toMatchObject({ status: 500 });
+  });
+});
+
+describe('research modes', () => {
+  const oneLead = [{ id: 'a', name: 'A', link: 'u', need: 'n', contact: 'c' }];
+
+  it('omitting the mode behaves exactly like today\'s standard behavior (scout stays on the strong model)', async () => {
+    script = [reply([searchResult(), toolUse('submit_leads', { leads: [] })])];
+    await runHuntStage({ stage: 'scout', brief, scoutId: 1 });
+    expect(sent[0].model).toBe('claude-sonnet-5');
+  });
+
+  it('an invalid mode is safely handled as standard, not rejected', async () => {
+    script = [reply([searchResult(), toolUse('submit_leads', { leads: [] })])];
+    const out = await runHuntStage({ stage: 'scout', brief, scoutId: 1, mode: 'super-deep-please' });
+    expect(out.leads).toEqual([]); // did not throw
+    expect(sent[0].model).toBe('claude-sonnet-5'); // same as standard
+  });
+
+  it('quick mode moves the scout (normally strong) onto the cheap model', async () => {
+    script = [reply([searchResult(), toolUse('submit_leads', { leads: [] })])];
+    await runHuntStage({ stage: 'scout', brief, scoutId: 1, mode: 'quick' });
+    expect(sent[0].model).toBe('claude-haiku-5-5');
+  });
+
+  it('quick mode also keeps the draft stage on the cheap model', async () => {
+    const draftBrief = { ...brief, senderName: 'N', senderCompany: 'C', senderAddress: '1 A St', unsubscribe: 'a@b.co' };
+    script = [reply([toolUse('submit_drafts', { drafts: [{ id: 'a', message: 'hi' }] })])];
+    await runHuntStage({ stage: 'draft', brief: draftBrief, leads: oneLead, mode: 'quick' });
+    expect(sent[0].model).toBe('claude-haiku-5-5');
+  });
+
+  it('deep mode moves the judge (normally cheap) onto the strong model', async () => {
+    script = [reply([toolUse('submit_scores', { scores: [] })])];
+    await runHuntStage({ stage: 'judge', brief, judge: 'fit', leads: oneLead, mode: 'deep' });
+    expect(sent[0].model).toBe('claude-sonnet-5');
+  });
+
+  it('deep mode also moves teardown, vote and final onto the strong model', async () => {
+    script = [reply([toolUse('submit_verdicts', { verdicts: [{ id: 'a', keep: true, code: 'none', reason: '' }] })])];
+    pages['u'] = { ok: true, status: 200, text: 'fine' };
+    await runHuntStage({ stage: 'teardown', brief, leads: [{ id: 'a', name: 'A', link: 'u', need: 'n', contact: 'c', proof: [{ url: 'u', shows: 's', date: '2026-11-01' }] }], mode: 'deep' });
+    expect(sent[0].model).toBe('claude-sonnet-5');
+
+    script = [reply([toolUse('submit_ranking', { ranking: ['a'], why: 'x' })])];
+    await runHuntStage({ stage: 'vote', brief, leads: oneLead, voter: { id: 'v1' }, mode: 'deep' });
+    expect(sent[0].model).toBe('claude-sonnet-5');
+
+    script = [reply([toolUse('submit_answer', { answer: 'yes', leadId: '', reason: '' })])];
+    await runHuntStage({ stage: 'final', brief, leads: oneLead, voter: { id: 'v1' }, mode: 'deep' });
+    expect(sent[0].model).toBe('claude-sonnet-5');
+  });
+
+  it('per-feature env overrides still apply underneath every mode (never an arbitrary model id)', async () => {
+    process.env.HUNTER_CHEAP_MODEL = 'claude-opus-5-5';
+    script = [reply([toolUse('submit_scores', { scores: [] })])]; // standard: judge is already on the cheap tier
+    await runHuntStage({ stage: 'judge', brief, judge: 'fit', leads: oneLead, mode: 'standard' });
+    expect(sent[0].model).toBe('claude-opus-5-5');
+
+    sent = [];
+    process.env.HUNTER_MODEL = 'claude-fable-5-2';
+    script = [reply([searchResult(), toolUse('submit_leads', { leads: [] })])]; // deep: scout is on the strong tier
+    await runHuntStage({ stage: 'scout', brief, scoutId: 1, mode: 'deep' });
+    expect(sent[0].model).toBe('claude-fable-5-2');
+  });
+
+  it('mode persists across every stage of a run when the browser sends it with each call (api/hunt.js threads it straight through)', async () => {
+    const stages = [
+      () => { script = [reply([searchResult(), toolUse('submit_leads', { leads: [] })])]; return runHuntStage({ stage: 'scout', brief, scoutId: 1, mode: 'deep' }); },
+      () => { script = [reply([toolUse('submit_scores', { scores: [] })])]; return runHuntStage({ stage: 'judge', brief, judge: 'fit', leads: oneLead, mode: 'deep' }); },
+      () => { script = [reply([toolUse('submit_rulings', { rulings: [] })])]; return runHuntStage({ stage: 'ruling', brief, leads: oneLead, objections: [{ leadId: 'a', reason: 'x' }], mode: 'deep' }); },
+    ];
+    for (const run of stages) { await run(); expect(sent[0].model).toBe('claude-sonnet-5'); }
+  });
+
+  it('usage is still tracked under the model actually used, never a client-supplied value', async () => {
+    // Same require-cache instance of server/usage.js that this hunter.js copy itself calls
+    // trackUsage() into — a second, independently loaded copy would have its own AsyncLocalStorage
+    // and would never see these calls.
+    const { createTracker } = req(abs('server/usage.js'));
+    const tracker = createTracker({ token: null, route: 'hunt', stage: 'judge' });
+    script = [reply([toolUse('submit_scores', { scores: [] })], 'tool_use', { input_tokens: 10, output_tokens: 5 })];
+    await tracker.run(() => runHuntStage({ stage: 'judge', brief, judge: 'fit', leads: oneLead, mode: 'deep' }));
+    expect(tracker.totals.calls).toBe(1);
+    expect(tracker.totals.cost).toBeGreaterThan(0); // priced under claude-sonnet-5 (deep's tier), not whatever a client might claim
   });
 });
 

@@ -25,7 +25,16 @@ const DEFAULT_BRIEF={
   senderName:'',senderCompany:'',senderSite:'',senderCity:'', // your sign-off — saved with the brief (no built-in default)
   senderAddress:'',unsubscribe:'', // mailing address + unsubscribe email/link: appended to every generated message (server/compliance.js)
 };
-const H={brief:{...DEFAULT_BRIEF},run:null,history:[],historyLoaded:false};
+const H={brief:{...DEFAULT_BRIEF},run:null,history:[],historyLoaded:false,mode:'standard'};
+
+/* ---- research mode: speed/cost/depth knob for the Hunter pipeline (server/researchModes.js) ---- */
+const RESEARCH_MODES=[
+  {id:'quick',label:'Quick',blurb:'Cheaper and faster: the same evidence checks, but a leaner model tier and no extra scout rounds.'},
+  {id:'standard',label:'Standard',blurb:'The default balance of depth, speed and cost — unchanged from before research modes existed.'},
+  {id:'deep',label:'Deep',blurb:'Stronger reasoning on every stage for tougher calls — slower and costs more.'},
+];
+// Extra scout rounds allowed when too few leads survive the Teardown — mirrors server/researchModes.js.
+const EXTRA_ROUNDS={quick:0,standard:2,deep:2};
 
 export async function loadHunterBrief(){
   try{
@@ -90,7 +99,7 @@ async function callStage(r,stage,payload,tries=2){
   for(let i=0;;i++){
     if(r.cancelled)throw CANCEL;
     try{
-      const res=await apiFetch('/api/hunt',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({stage,runId:r.runId,...payload})});
+      const res=await apiFetch('/api/hunt',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({stage,runId:r.runId,mode:r.mode,...payload})});
       const data=await res.json().catch(()=>({}));
       addUsage(r,data.usage); // failed attempts cost money too
       if(res.ok)return data;
@@ -118,6 +127,7 @@ const slim=l=>({id:l.id,scoutId:l.scoutId,scout:l.scout,name:l.name,link:l.link,
 function newRun(){
   return{running:true,cancelled:false,step:'',error:'',notes:[],round:0,
     runId:(crypto.randomUUID?crypto.randomUUID():String(Date.now())+Math.random().toString(16).slice(2)),
+    mode:H.mode||'standard', // whichever mode was selected when Start hunt was clicked; travels with every stage call
     cost:0,unpriced:0,calls:0,searches:0,
     scouts:SCOUTS.map(s=>({...s,status:'wait',n:0,dropped:0,error:''})),
     leads:[],survivors:[],removed:[],
@@ -147,9 +157,10 @@ export function stopHunt(){ if(H.run&&H.run.running){H.run.cancelled=true;H.run.
 async function pipeline(r,brief){
   /* 1+2 — scouts, then the Teardown; if fewer than 3 survive, the scouts go out again (max 2 extra rounds) */
   let lessons='';
-  for(let round=0;round<=2;round++){
+  const maxExtraRounds=EXTRA_ROUNDS[r.mode]??EXTRA_ROUNDS.standard;
+  for(let round=0;round<=maxExtraRounds;round++){
     r.round=round;
-    r.step=round?`Scouts out again with the Teardown's notes (extra round ${round} of 2)`:'8 scouts are searching the live web…';
+    r.step=round?`Scouts out again with the Teardown's notes (extra round ${round} of ${maxExtraRounds})`:'8 scouts are searching the live web…';
     r.scouts.forEach(s=>{s.status='wait';s.n=0;s.dropped=0;s.error='';});
     paint();
     const found=await runScouts(r,brief,lessons,round);
@@ -403,6 +414,11 @@ export function renderHunter(){
         <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:12px">${inp('hb-address','Mailing address',b.senderAddress,'Street, city, province, postal code',true)}${inp('hb-unsub','Unsubscribe email or link',b.unsubscribe,'you@yourdomain.com or https://…',true)}</div>
         <div style="color:var(--dim);font-size:12px;margin-top:8px">Every generated message — here and in the CRM drawer — ends with your name, business, mailing address and an unsubscribe line built from these fields. LeadGrid does not process unsubscribes: you must honour them yourself. ${COMPLIANCE_NOTE}</div>
       </details>
+      <div style="margin-bottom:14px">
+        <div class="flbl">Research mode</div>
+        <div class="seg" id="hunt-mode-group">${RESEARCH_MODES.map(m=>`<button class="${H.mode===m.id?'on':''}" data-action="hunt-mode" data-id="${m.id}" title="${escAttr(m.blurb)}">${m.label}</button>`).join('')}</div>
+        <div id="hunt-mode-blurb" style="color:var(--dim);font-size:12px;margin-top:6px">${esc((RESEARCH_MODES.find(m=>m.id===H.mode)||RESEARCH_MODES[1]).blurb)}</div>
+      </div>
       <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
         <button class="btn" id="hunt-go" data-action="start-hunt">${ic('search','#fff')} Start hunt</button>
         <button class="btn ghost" id="hunt-stop" data-action="stop-hunt" style="display:none">${ic('x')} Stop</button>
@@ -414,6 +430,14 @@ export function renderHunter(){
     <div id="hunterhistory"></div>`;
   paint(); paintHistory();
   if(!H.historyLoaded)loadHunts().then(paintHistory);
+}
+
+// Updates just the mode picker + its blurb in place, so clicking a mode doesn't re-render (and
+// lose) anything the user has typed into the brief fields.
+function paintModePicker(){
+  const m=RESEARCH_MODES.find(x=>x.id===H.mode)||RESEARCH_MODES[1];
+  document.querySelectorAll('#hunt-mode-group button').forEach(btn=>btn.classList.toggle('on',btn.dataset.id===m.id));
+  const blurb=$('#hunt-mode-blurb'); if(blurb)blurb.textContent=m.blurb;
 }
 
 function paint(){
@@ -451,7 +475,8 @@ function renderRun(r){
   if(r.outcome==='none')body=`<div class="empty" style="padding:24px">${ic('search','#5C6E8A',34)}<div>No lead survived the Teardown.</div><div style="font-size:12px;margin-top:4px">${esc(r.topReason||lessonsFrom(r).split('\n')[0]||'Try a wider area, a broader ideal client, or a lower price range.')}</div></div>`;
   if(r.outcome==='found')body=renderTop(r);
   const costLine=r.calls?`<div style="color:var(--muted);font-size:12px;margin:-4px 0 10px" title="Estimated from list prices; the real bill may differ">${live?'Cost so far':'Hunt cost'}: <b>${usd(r.cost)}</b> <span style="color:var(--dim)">(estimate · ${r.calls} Claude call${r.calls===1?'':'s'}${r.searches?` · ${r.searches} web search${r.searches===1?'':'es'}`:''}${r.unpriced?` · ${r.unpriced} unpriced`:''})</span></div>`:'';
-  return `<div class="card" style="margin-bottom:16px"><h3>${live?'Hunt in progress':'Hunt results'}</h3>${head}${costLine}<div class="hsteps">${steps.join('')}</div>${notes}</div>${body}${!live&&r.removed.length?renderRemoved(r):''}`;
+  const modeLabel=(RESEARCH_MODES.find(m=>m.id===r.mode)||RESEARCH_MODES[1]).label;
+  return `<div class="card" style="margin-bottom:16px"><h3>${live?'Hunt in progress':'Hunt results'} <span style="font-size:11px;font-weight:400;color:var(--dim)">· ${esc(modeLabel)} mode</span></h3>${head}${costLine}<div class="hsteps">${steps.join('')}</div>${notes}</div>${body}${!live&&r.removed.length?renderRemoved(r):''}`;
 }
 
 function contactHtml(c){
@@ -490,6 +515,7 @@ function renderRemoved(r){
 
 delegate($('#v-hunter'),{
   'save-brief':()=>saveHunterBrief(),
+  'hunt-mode':({id})=>{H.mode=id;paintModePicker();},
   'start-hunt':()=>startHunt(),
   'stop-hunt':()=>stopHunt(),
   'redraft':()=>redraft(),

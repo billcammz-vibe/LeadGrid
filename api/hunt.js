@@ -4,6 +4,7 @@ const { requireAuth } = require('../server/requireAuth');
 const { rateLimit } = require('../server/cache');
 const { createTracker, tokenOf } = require('../server/usage');
 const { splitSuppressedLeads } = require('../server/suppression');
+const { resolveMode } = require('../server/researchModes');
 
 // Client Hunter: one stage of the pipeline per call (see server/hunter.js). The browser drives
 // the stages in order, so each call stays inside the serverless time limit.
@@ -37,7 +38,9 @@ module.exports = observed('hunt', async (req, res) => {
       skipped = split.skipped;
     }
     const out = await tracker.run(() => runHuntStage(stageBody));
-    res.status(200).json({ ...out, ...(skipped ? { skipped } : {}), usage: tracker.totals });
+    // Echoes back the mode actually used (never trusts an invalid value silently) so the browser's
+    // run record always reflects what the server really did.
+    res.status(200).json({ ...out, mode: resolveMode(stageBody.mode), ...(skipped ? { skipped } : {}), usage: tracker.totals });
   } catch (err) {
     if (err.retryAfterMs) res.setHeader('Retry-After', Math.ceil(err.retryAfterMs / 1000));
     if ((err.status || 500) >= 500) req.obs.fail(err);

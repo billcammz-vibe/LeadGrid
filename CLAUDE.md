@@ -34,6 +34,8 @@ Browser drives it stage-by-stage (`src/hunter.js` → `POST /api/hunt`) so each 
 
 Every stage answers through a tool call with a server-validated JSON schema (one retry quoting the validation error), never free-text parsing.
 
+**Research modes** — the browser's Hunter view has a Quick / Standard / Deep selector (Standard by default). A mode never names a model directly; it only picks between the two tiers `server/config.js` already resolves (see `server/researchModes.js`): Quick runs every stage on the cheap tier and skips the extra scout-retry rounds; Standard is the long-standing default (scouts/ruling/drafts on the strong tier, the high-volume checks on the cheap one, up to 2 extra scout rounds); Deep runs every stage on the strong tier. `HUNTER_MODEL`/`HUNTER_CHEAP_MODEL` env overrides apply unchanged in every mode. No mode skips a scout, judge, ballot, the provenance check, or the final confidence check — only model tier and scout-retry budget vary. The mode travels with every stage call (`runId` and `mode` both ride along with each `/api/hunt` request) and the server echoes back the resolved mode on every response.
+
 **What this doesn't prove:** no measured precision/recall yet. Teardown reads at most ~1,800 chars/page and can be fooled. Sites that block automated fetches get removed as unverifiable even if the lead is real. All 12 voters are the same underlying model in different roles, so errors are correlated.
 
 ## Security and correctness decisions
@@ -67,7 +69,7 @@ LLM output that drives behavior goes through forced tool use + schema validation
 
 - `src/` — SPA modules: `finder.js`, `drawer.js`, `crm.js`, `dashboard.js`, `calendar.js`, `hunter.js`, `assistant.js`, `outreach.js`, `compliance.js`, `suppress.js`, `router.js`, `sb.js` (Supabase client), `state.js`, `helpers.js` (escaping), `scrub.js`, `usage.js`.
 - `api/` — thin Vercel handlers (one per route) that call into `server/`.
-- `server/` — shared backend logic: `safeFetch.js`, `requireAuth.js`, `hunter.js`, `extractSocials.js`, `siteAudit.js`, `placesSearch.js`, `geocode.js`, `summarizeReviews.js`, `generateEmail.js`, `assistant.js`, `compliance.js`, `suppression.js`, `cache.js`, `usage.js`, `observe.js`, `scrub.js`, `logger.js`, `config.js`, `schema.js`.
+- `server/` — shared backend logic: `safeFetch.js`, `requireAuth.js`, `hunter.js`, `researchModes.js` (Quick/Standard/Deep mode → model-tier mapping), `extractSocials.js`, `siteAudit.js`, `placesSearch.js`, `geocode.js`, `summarizeReviews.js`, `generateEmail.js`, `assistant.js`, `compliance.js`, `suppression.js`, `cache.js`, `usage.js`, `observe.js`, `scrub.js`, `logger.js`, `config.js`, `schema.js`.
 - `supabase/migrations/` — schema source of truth, numbered/timestamped.
 - `tests/` — Vitest; mirrors `server/`/`src/` modules by name (e.g. `safeFetch.test.js`, `requireAuth.test.js`, `hunter.test.js`).
 - `docs/SETUP.md` — credentials, migrations, deployment. `docs/COMPLIANCE.md` — outreach compliance scope.
@@ -114,3 +116,48 @@ CI (GitHub Actions, Node 22): lint → schema check → test → build.
 - Run `npm test && npm run lint && npm run build` before considering a change done.
 - **Keep this file current.** Whenever a change to the app adds, removes, or changes a stage, route, table, security decision, dependency, or command, update the relevant section of this CLAUDE.md in the same change — don't let it drift from what the code does.
 - **Always commit and push on major updates.** After a major change (a new feature, a stage/pipeline change, a security fix, a schema migration, etc.), commit it and push to GitHub rather than leaving it staged locally.
+
+## Active assignment: Phase 0 — Repository Audit and Upgrade Plan
+
+This is the current standing assignment for evolving LeadGrid. Follow it exactly; do not start Phase 1 work until the user approves the roadmap it produces.
+
+LeadGrid must remain an independent SaaS product. Do not integrate Anna or any other external app platform.
+
+### Product vision (future phases, not this one)
+
+1. Universal ICP onboarding for different customer types.
+2. An improved multi-agent Client Hunter research engine.
+3. Evidence-based opportunity scoring.
+4. An integrated CRM and sales pipeline.
+5. Personalized, evidence-backed outreach.
+6. Monitoring of business opportunities and buying signals.
+7. AI cost optimization and research modes.
+8. Agency workspaces, team accounts, and advanced analytics.
+
+### Phase 0 scope — audit only
+
+Do not implement features, rewrite code, modify database schemas, or install dependencies in this phase.
+
+**1. Understand the architecture** — frontend framework/architecture, backend framework/API structure, database technology and existing schema, authentication and authorization, AI providers and model configuration, existing AI agents and Client Hunter workflow, external APIs/integrations, existing CRM and prospect management functionality, testing infrastructure, deployment and hosting configuration.
+
+**2. Evaluate existing functionality** against each of the eight product-vision goals above: what already exists, what is partially implemented, what is completely missing, which existing components can be reused, what technical limitations could block implementation. Do not assume something is missing without checking the code.
+
+**3. Review Client Hunter specifically** — trace the actual execution flow: how research begins, how agents are selected and executed, how evidence is collected and stored, how verification works, how opportunities are evaluated, how final results are generated, how AI failures/retries are handled, how AI usage/costs are tracked. Identify weaknesses, duplicated logic, unnecessary AI calls, and opportunities to improve reliability.
+
+**4. Review security and reliability** — authentication/authorization, database RLS, API key handling, input validation, rate limiting, SSRF protection, data isolation between users, error handling, logging, AI output validation. Flag concerns without fixing them.
+
+**5. Create an implementation roadmap** at `docs/LEADGRID_UPGRADE_PLAN.md`, including: current architecture overview, existing functionality inventory, feature gap analysis, recommended implementation order, dependencies between features, database changes that may eventually be required, API changes that may eventually be required, testing requirements, potential risks and technical blockers. Prioritize preserving working functionality over introducing new architecture.
+
+**6. Estimate implementation effort** for each phase (universal ICP onboarding, Client Hunter improvements, opportunity scoring, CRM improvements, personalized outreach, opportunity monitoring, AI optimization, agency/team functionality), separating straightforward improvements from major architectural work.
+
+### Rules for this phase
+
+- Do not rewrite the application. Do not replace working technologies. Do not introduce unnecessary dependencies. Do not make assumptions about the database. Do not expose secrets or environment variable values in the report. Do not change existing application behavior. Keep inspection focused; don't dump entire source files into the terminal. Be honest about anything that cannot be verified.
+
+### Final response for this phase
+
+Report: (1) what LeadGrid currently does, (2) what is already implemented from the product vision, (3) the five most important weaknesses, (4) the recommended implementation order, (5) any major technical risks, (6) the exact files that will likely need modification in Phase 1.
+
+Stop after completing the audit and roadmap. Wait for explicit user approval before implementing anything.
+
+**Status:** Phase 0 audit complete (`docs/LEADGRID_UPGRADE_PLAN.md`). Phase 1 (AI research modes and cost optimization — see the "Research modes" note under Client Hunter pipeline above, and `server/researchModes.js`) is complete; its outcome and any deviations are recorded in that same doc's "Phase 1" section. Phase 2 has not started — wait for explicit approval before starting it.

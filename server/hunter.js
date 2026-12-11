@@ -10,6 +10,7 @@ const { validate } = require('./schema');
 const { trackUsage } = require('./usage');
 const { cleanSender, complianceFooter, withFooter } = require('./compliance');
 const { strongModel, cheapModel } = require('./config');
+const { resolveMode, tierFor, extraRoundsFor } = require('./researchModes');
 const Anthropic = require('@anthropic-ai/sdk');
 const AnthropicClient = Anthropic.default || Anthropic;
 
@@ -17,6 +18,8 @@ const AnthropicClient = Anthropic.default || Anthropic;
 // cheap fast one for the high-volume checks (teardown, judges, votes, final checks). Override with env vars.
 const MODEL = () => strongModel('HUNTER_MODEL');
 const CHEAP_MODEL = () => cheapModel('HUNTER_CHEAP_MODEL');
+// The research mode only ever picks between the two tiers above — see server/researchModes.js.
+const modelForStage = (mode, stage) => (tierFor(mode, stage) === 'cheap' ? CHEAP_MODEL() : MODEL());
 // Web search is billed per search regardless of model, so cap how many each scout may run.
 const WEB_SEARCH_TOOL = { type: 'web_search_20250305', name: 'web_search', max_uses: Number(process.env.HUNTER_MAX_SEARCHES) || 3 };
 
@@ -290,7 +293,7 @@ async function mapLimit(items, limit, fn) {
 
 /* ------------------------------------------------------------------ stages */
 
-async function scoutStage({ brief, scoutId, avoid = [], lessons = '' }) {
+async function scoutStage({ brief, scoutId, avoid = [], lessons = '', mode }) {
   requireBrief(brief);
   const scout = SCOUTS.find((s) => s.id === Number(scoutId));
   if (!scout) throw httpErr('Unknown scout', 400);
@@ -317,7 +320,7 @@ async function scoutStage({ brief, scoutId, avoid = [], lessons = '' }) {
   let result;
   try {
     result = await ask({
-      system, tool: TOOLS.scout, search: true, maxTokens: 3000, effort: 'medium',
+      system, tool: TOOLS.scout, search: true, maxTokens: 3000, effort: 'medium', model: modelForStage(mode, 'scout'),
       user: `${briefText(brief)}\n\nFind leads for your signal.${extra}`,
     });
   } catch (err) {
@@ -352,15 +355,22 @@ async function scoutStage({ brief, scoutId, avoid = [], lessons = '' }) {
   return { scoutId: scout.id, scout: scout.name, leads, dropped };
 }
 
-async function teardownStage({ brief, leads }) {
+async function teardownStage({ brief, leads, mode }) {
   requireBrief(brief);
   if (!Array.isArray(leads) || !leads.length) return { verdicts: [] };
   const batch = leads.slice(0, 10);
 
-  // Open every proof link (and the business's own page) ourselves.
+  // Open every proof link (and the business's own page) ourselves. Leads in the same batch
+  // occasionally share a URL (e.g. the same business page cited as two leads' proof); fetch each
+  // distinct URL once per batch rather than once per lead — same evidence, fewer requests.
+  const pageCache = new Map();
+  const openPageOnce = (url) => {
+    if (!pageCache.has(url)) pageCache.set(url, openPage(url));
+    return pageCache.get(url);
+  };
   const opened = await mapLimit(batch, 4, async (l) => {
     const urls = [...new Set([...(l.proof || []).map((p) => p.url), l.link].filter(Boolean))].slice(0, 4);
-    return Promise.all(urls.map(openPage));
+    return Promise.all(urls.map(openPageOnce));
   });
 
   const verdicts = [];
@@ -391,7 +401,7 @@ async function teardownStage({ brief, leads }) {
       (l.proof || []).map((p) => `Proof claimed: ${p.url} — "${p.shows}" (${p.date})`).join('\n') + '\n' +
       pages.map((p) => `Fetched ${p.url}: ${p.ok ? `[opened] ${p.text || '(no text)'}` : '[could not be opened]'}`).join('\n')
     ).join('\n\n---\n\n');
-    const { data: parsed } = await ask({ system, tool: TOOLS.teardown, user: `${briefText(brief)}\n\n${body}`, maxTokens: 2500, model: CHEAP_MODEL() });
+    const { data: parsed } = await ask({ system, tool: TOOLS.teardown, user: `${briefText(brief)}\n\n${body}`, maxTokens: 2500, model: modelForStage(mode, 'teardown') });
     const byId = new Map((parsed.verdicts || []).map((v) => [String(v.id), v]));
     forClaude.forEach(({ lead }) => {
       const v = byId.get(lead.id);
@@ -403,7 +413,7 @@ async function teardownStage({ brief, leads }) {
   return { verdicts, codes: REMOVAL_CODES };
 }
 
-async function judgeStage({ brief, leads: rawLeads, judge }) {
+async function judgeStage({ brief, leads: rawLeads, judge, mode }) {
   requireBrief(brief);
   if (!JUDGES[judge]) throw httpErr('Unknown judge', 400);
   const leads = boundLeads(rawLeads, MAX_POOL);
@@ -412,7 +422,7 @@ async function judgeStage({ brief, leads: rawLeads, judge }) {
     `You are the ${judge.toUpperCase()} judge. Score every surviving lead from 1 to 10 on one question only — ` +
     `${JUDGES[judge]}\nUse only the evidence given. One line of reasoning per lead.\n` +
     `Return your scores by calling the submit_scores tool (score is a whole number from 1 to 10).`;
-  const { data: parsed } = await ask({ system, tool: TOOLS.judge, user: `${briefText(brief)}\n\n${packText(leads)}`, maxTokens: 3000, model: CHEAP_MODEL() });
+  const { data: parsed } = await ask({ system, tool: TOOLS.judge, user: `${briefText(brief)}\n\n${packText(leads)}`, maxTokens: 3000, model: modelForStage(mode, 'judge') });
   const byId = new Map((parsed.scores || []).map((s) => [String(s.id), s]));
   const scores = leads.map((l) => {
     const s = byId.get(l.id);
@@ -431,7 +441,7 @@ function packText(leads) {
   ).join('\n\n---\n\n');
 }
 
-async function voteStage({ brief, leads: rawLeads, voter }) {
+async function voteStage({ brief, leads: rawLeads, voter, mode }) {
   requireBrief(brief);
   const leads = boundLeads(rawLeads, MAX_POOL);
   if (!leads.length) return { voter: voter && voter.id, ranking: [], why: '' };
@@ -443,7 +453,7 @@ async function voteStage({ brief, leads: rawLeads, voter }) {
     `(best first) from the pack — the ones most likely to actually pay the user. Weigh the proof, the ` +
     `Teardown's notes and the judges' scores, but use your own judgment. If there are fewer than 3 leads, ` +
     `rank them all.\nReturn your ballot by calling the submit_ranking tool (lead ids, best first, plus one sentence of why).`;
-  const { data: parsed } = await ask({ system, tool: TOOLS.vote, user: `${briefText(brief)}\n\n${packText(pack)}`, maxTokens: 600, model: CHEAP_MODEL() });
+  const { data: parsed } = await ask({ system, tool: TOOLS.vote, user: `${briefText(brief)}\n\n${packText(pack)}`, maxTokens: 600, model: modelForStage(mode, 'vote') });
   let ranking = [...new Set((Array.isArray(parsed.ranking) ? parsed.ranking : []).map(String))].filter((id) => ids.has(id)).slice(0, 3);
   // A scout may not rank its own lead first: move it down a place.
   const own = new Set(leads.filter((l) => voter && voter.scoutId && l.scoutId === voter.scoutId).map((l) => l.id));
@@ -451,7 +461,7 @@ async function voteStage({ brief, leads: rawLeads, voter }) {
   return { voter: voter && voter.id, ranking, why: clip(parsed.why, 300) };
 }
 
-async function finalStage({ brief, leads: rawLeads, voter }) {
+async function finalStage({ brief, leads: rawLeads, voter, mode }) {
   requireBrief(brief);
   const leads = boundLeads(rawLeads, MAX_PICKS);
   if (!leads.length) throw httpErr('The final check needs at least one lead', 400);
@@ -461,7 +471,7 @@ async function finalStage({ brief, leads: rawLeads, voter }) {
     `${leads.length} paying?" Say "no" if any one of them is unlikely to pay, and name which lead and why. ` +
     `Say "yes" only if you would genuinely stake your name on all of them.\n` +
     `Return your answer by calling the submit_answer tool (leadId and reason are empty strings if yes).`;
-  const { data: parsed } = await ask({ system, tool: TOOLS.final, user: `${briefText(brief)}\n\n${packText(leads)}`, maxTokens: 500, model: CHEAP_MODEL() });
+  const { data: parsed } = await ask({ system, tool: TOOLS.final, user: `${briefText(brief)}\n\n${packText(leads)}`, maxTokens: 500, model: modelForStage(mode, 'final') });
   const no = String(parsed.answer).toLowerCase().startsWith('n');
   const ids = new Set(leads.map((l) => l.id));
   return {
@@ -472,7 +482,7 @@ async function finalStage({ brief, leads: rawLeads, voter }) {
   };
 }
 
-async function rulingStage({ brief, leads: rawLeads, objections: rawObjections }) {
+async function rulingStage({ brief, leads: rawLeads, objections: rawObjections, mode }) {
   requireBrief(brief);
   if (!Array.isArray(rawObjections) || !rawObjections.length) return { rulings: [] };
   if (rawObjections.length > MAX_OBJECTIONS) throw httpErr(`Too many objections (${rawObjections.length}; the limit is ${MAX_OBJECTIONS})`, 400);
@@ -486,7 +496,7 @@ async function rulingStage({ brief, leads: rawLeads, objections: rawObjections }
   const grouped = {};
   objections.forEach((o) => { (grouped[o.leadId] = grouped[o.leadId] || []).push(clip(o.reason, 300)); });
   const body = Object.entries(grouped).map(([id, rs]) => `OBJECTIONS to ${id}:\n${rs.map((r) => '- ' + r).join('\n')}`).join('\n\n');
-  const { data: parsed } = await ask({ system, tool: TOOLS.ruling, user: `${briefText(brief)}\n\n${packText(leads)}\n\n${body}`, maxTokens: 800 });
+  const { data: parsed } = await ask({ system, tool: TOOLS.ruling, user: `${briefText(brief)}\n\n${packText(leads)}\n\n${body}`, maxTokens: 800, model: modelForStage(mode, 'ruling') });
   const valid = new Set(Object.keys(grouped));
   return {
     rulings: (parsed.rulings || [])
@@ -497,7 +507,7 @@ async function rulingStage({ brief, leads: rawLeads, objections: rawObjections }
 
 const words = (s) => String(s || '').trim().split(/\s+/).filter(Boolean).length;
 
-async function draftStage({ brief, leads: rawLeads }) {
+async function draftStage({ brief, leads: rawLeads, mode }) {
   requireBrief(brief);
   const leads = boundLeads(rawLeads, MAX_PICKS);
   if (!leads.length) return { drafts: [] };
@@ -517,7 +527,7 @@ async function draftStage({ brief, leads: rawLeads }) {
   let drafts = [];
   let note = '';
   for (let attempt = 0; attempt < 3; attempt++) {
-    const { data: parsed } = await ask({ system, tool: TOOLS.draft, user: base + note, maxTokens: 1500 });
+    const { data: parsed } = await ask({ system, tool: TOOLS.draft, user: base + note, maxTokens: 1500, model: modelForStage(mode, 'draft') });
     const byId = new Map((parsed.drafts || []).map((d) => [String(d.id), clip(d.message, 900)]));
     drafts = leads.map((l) => ({ id: l.id, message: byId.get(l.id) || '' }));
     const bad = drafts.filter((d) => !d.message || words(d.message) >= 90);
@@ -542,8 +552,11 @@ const STAGES = {
 async function runHuntStage(body) {
   const fn = STAGES[body && body.stage];
   if (!fn) throw httpErr('Unknown stage', 400);
-  return fn(body);
+  // Invalid/missing mode safely falls back to 'standard' (see server/researchModes.js) rather
+  // than failing the request — never trusts anything beyond this string from the client.
+  const mode = resolveMode(body && body.mode);
+  return fn({ ...body, mode });
 }
 
 // `internals` is exposed for the unit tests only (tests/hunter.test.js).
-module.exports = { runHuntStage, SCOUTS, REMOVAL_CODES, internals: { normUrl, clip } };
+module.exports = { runHuntStage, SCOUTS, REMOVAL_CODES, extraRoundsFor, internals: { normUrl, clip, modelForStage } };

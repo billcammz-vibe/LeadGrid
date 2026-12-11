@@ -1,0 +1,135 @@
+# LeadGrid Upgrade Plan (Phase 0 Audit)
+
+Status: **Phase 0 audit complete. Phase 1 (AI research modes and cost optimization) complete and awaiting the next approval before Phase 2.** This document started as the output of the Phase 0 assignment in `CLAUDE.md` ("Active assignment: Phase 0 — Repository Audit and Upgrade Plan"); Phase 1's outcome is recorded in a new section at the end.
+
+## 1. Current architecture overview
+
+**Frontend** — Vite SPA, vanilla ES modules, no framework. 24 modules in `src/`. `router.js` is a minimal view switcher; `state.js` holds all shared state as plain exported values; views re-render by replacing `.innerHTML` and re-delegating events (`actions.js`). `hunter.js` (33KB) is the largest module — it's the client-side orchestrator that drives the Hunter pipeline stage-by-stage against `/api/hunt`.
+
+**Backend** — 9 Vercel serverless routes in `api/` (`hunt`, `assistant`, `generate-email`, `geocode`, `health`, `places-search`, `site-audit`, `socials`, `summarize-reviews`), each a thin wrapper that composes `observed() → requireAuth → rateLimit → handler` before delegating to `server/*.js`. `vercel.json` sets longer `maxDuration` (60s) only on the Claude/Google-heavy routes — confirms "one stage per call" is a hard serverless-timeout constraint, not a style choice.
+
+**Database** — Supabase/Postgres, 12 tables (`leads`, `reps`, `events`, `lead_history`, `hunter_settings`, `hunts`, `workspace_settings`, `api_usage`, `consent_records`, `suppressions`), all RLS-enabled and scoped to `owner_id = auth.uid()` (or scoped via their parent lead). `hunter_settings` and `workspace_settings` are **singleton-per-owner**, not team/agency concepts, despite the latter's name. No `organizations`/`teams`/`memberships`/`roles` tables exist anywhere in the schema.
+
+**Auth** — `server/requireAuth.js`: valid Supabase JWT → not anonymous + has email → email present on `LEADGRID_ALLOWED_EMAILS`, fails closed if that env var is unset. Flat allow-list, no roles or plan tiers.
+
+**AI** — `server/config.js`: two-tier model selection (strong/cheap), per-feature env overrides (`HUNTER_MODEL`, `EMAIL_MODEL`, `ASSISTANT_MODEL`, `REVIEW_SUMMARY_MODEL`). Tiering is a fixed backend policy today, not a user-facing "research mode" toggle.
+
+**Testing** — 14 Vitest files, ~380 assertions, concentrated in `server/` (hunter, helpers, extractSocials, usage, cache, observe, safeFetch). Only one DOM-facing test file (`ui.test.js`, jsdom, 14 assertions) — `src/*.js` views are largely unexercised in CI. No RLS test runs against a live/ephemeral Postgres despite `@electric-sql/pglite` being present as a devDependency.
+
+**Deployment** — Vercel, GitHub Actions CI (Node 22: lint → schema check → test → build).
+
+## 2. Existing functionality inventory (by product-vision goal)
+
+| # | Goal | Status | What exists | What's missing |
+|---|---|---|---|---|
+| 1 | Universal ICP onboarding | **Missing** | `hunter_settings.brief` — one free-text brief (offer/price/idealClient/area) per owner | No structured ICP model, no customer-type templates, no more than one brief per account |
+| 2 | Improved Client Hunter | **Substantial, refinable** | Full 7-stage pipeline (scouts → provenance → teardown → judges → ballots → confidence check → drafts), forced-tool-use schema validation, cost tracking on every call | No labelled eval set / regression baseline; stateless-stage design relies on the browser round-tripping full lead state every call |
+| 3 | Evidence-based opportunity scoring | **Partial** | `leads.score` (heuristic, client-computed) and Hunter's judge/vote/final stages (evidence-based) exist as two *separate* scoring systems | No unified opportunity score merging Finder-gap scoring and Hunter-evidence scoring |
+| 4 | Integrated CRM/pipeline | **Mostly exists (single-user)** | Table + kanban views, per-lead history/drawer, reps, calendar, client-computed dashboard, read-only AI assistant (4 RLS-scoped tools) | No email sync/inbox, no recurring task/reminder system (only a single `next_action`/`next_action_at` pair), no automation beyond explicit app actions, no custom/multiple pipelines |
+| 5 | Personalized, evidence-backed outreach | **Exists** | `generateEmail.js` and Hunter's `draftStage` both ground drafts in saved facts/proof, length-capped with retry, compliance footer enforced in code | Not deeply re-audited this pass; appears functional |
+| 6 | Opportunity monitoring | **Missing** | Hunt runs are one-shot/on-demand; `hunts` table is a run log, not a watch list | No cron/webhook/polling mechanism anywhere in `vercel.json` or `api/` |
+| 7 | AI cost optimization / research modes | **Partial** | Two-tier model selection + solid per-call usage/cost tracking (never guesses unpriced models) | No user-facing "cheap vs. thorough" toggle; tiering is fixed policy |
+| 8 | Agency workspaces / team accounts | **Missing** | Nothing — single-owner RLS model throughout; `reps` are just labels, not auth principals | No `organizations`/`memberships`/roles tables; `workspace_settings` name is misleading (single-owner today) |
+
+## 3. Feature gap analysis — detail
+
+- **ICP onboarding**: today's "brief" is unstructured free text consumed by Hunter's scout prompts. A real ICP model (industry, size, geography, buying triggers, disqualifiers) would need new structured fields, likely replacing or extending `hunter_settings`, and support for more than one brief per account if agencies are to run multiple ICPs.
+- **Client Hunter improvements**: the stage/tool-call/schema-validation architecture is solid and reusable. The main technical debt is (a) no eval set, so any prompt/scoring change is unverifiable against a baseline, and (b) the browser is the only place that holds in-progress hunt state across stages — a bug or malicious payload there is trusted more than ideal, though mitigated by server-side re-validation (`boundLeads()`, provenance re-checks).
+- **Opportunity scoring**: unifying `leads.score` with Hunter's evidence stages would likely mean moving scoring logic server-side and writing a single `opportunity_score` (and its rationale) back onto the lead row.
+- **CRM**: the data model (`leads`, `events`, `lead_history`, `reps`) is a reasonable foundation; automation (reminders, recurring tasks, inbox sync) would be additive, not a rewrite.
+- **Outreach**: already evidence-grounded; future work here is more about delivery integration (the compliance doc already flags that LeadGrid doesn't send anything itself) than architecture.
+- **Monitoring**: requires a new scheduling/queue layer — nothing in the current Vercel-functions-only deployment handles recurring background work.
+- **AI cost optimization**: the usage-tracking foundation (`server/usage.js`, `api_usage` table) is strong and could directly underpin a user-facing mode toggle without rearchitecting.
+- **Agency/team workspaces**: the largest gap. Every table and every RLS policy assumes exactly one owner. Supporting teams means a new membership layer and rewriting RLS across most tables — this is the one goal that is architectural, not incremental.
+
+## 4. Recommended implementation order
+
+1. **AI cost optimization / research modes** — lowest risk, builds directly on existing `server/usage.js` and `server/config.js`; mostly additive (a mode flag threaded through existing model-selection logic plus a UI control).
+2. **Evidence-based opportunity scoring (unification)** — moderate risk; consolidates two existing systems rather than building new ones; benefits everything downstream (CRM sorting, monitoring prioritization).
+3. **Client Hunter improvements** — build the eval set first (unblocks safe iteration), then refine prompts/stages. Should happen before monitoring, since monitoring will run Hunter repeatedly and inherit any quality issues at scale.
+4. **CRM/pipeline improvements** (reminders, automation) — incremental, no schema upheaval, improves daily usability.
+5. **Universal ICP onboarding** — needs design work (what fields matter across business types) before schema changes; benefits from scoring unification being in place first so ICP fit can feed the opportunity score.
+6. **Opportunity monitoring** — depends on Hunter being trustworthy enough to run unattended and on a scheduling layer that doesn't exist yet; higher technical risk (new infra).
+7. **Personalized outreach enhancements** — already functional; revisit once scoring/ICP changes exist, so drafts can reference richer context.
+8. **Agency workspaces / team accounts** — last, because it's the only goal requiring a new multi-tenant data model and a rewrite of RLS policies across nearly every table. Attempting it earlier would force every other feature built in the meantime to be retrofitted for multi-tenancy.
+
+## 5. Dependencies between features
+
+- Opportunity scoring unification should land before ICP onboarding (ICP fit becomes a scoring input) and before monitoring (monitoring needs to prioritize/rank what it finds).
+- Hunter's eval set should exist before any Hunter prompt/stage changes ship, and before monitoring is built on top of Hunter.
+- Agency/team workspaces touch RLS on nearly every table; any feature built before it (ICP fields, scoring columns, reminder fields) will need its new columns/tables re-scoped to membership-based RLS when teams land — doing agency work last minimizes that rework, but it is not avoidable entirely.
+- AI cost/research modes have no dependencies and can proceed immediately.
+
+## 6. Database changes that may eventually be required
+
+- `hunter_settings` → likely needs to become multi-row per owner (named briefs/ICPs) rather than a single `id='default'` row, or a new `icp_profiles` table.
+- `leads` → a unified `opportunity_score` (+ rationale) column if scoring is consolidated.
+- New table(s) for recurring monitoring: something like `watches` (what to monitor, cadence, last-run) plus a way to log monitoring runs distinct from on-demand `hunts`.
+- New reminder/task fields or a `tasks` table if CRM automation goes beyond the current single `next_action` pair.
+- For agency/team workspaces: new `organizations` and `memberships` (or similar) tables, and a rewrite of RLS policies from `owner_id = auth.uid()` to a membership-join check across `leads`, `reps`, `events`, `lead_history`, `hunter_settings`, `hunts`, `workspace_settings`, `api_usage`, `consent_records`, `suppressions`. This is the single largest schema change under consideration.
+
+All of the above are **possible future changes to evaluate in their own design step** — none are being made now.
+
+## 7. API changes that may eventually be required
+
+- A cost/mode parameter on `/api/hunt` (and possibly `/api/generate-email`, `/api/summarize-reviews`) if research modes are exposed.
+- New read/write routes for a monitoring/watch feature (create/list/pause a watch; a route or cron entry point to execute scheduled runs).
+- Possible new routes for ICP CRUD if `hunter_settings` becomes multi-profile.
+- If agency workspaces land, `requireAuth` and most `server/*.js` modules would need a workspace/membership context threaded through alongside the current single `owner_id`.
+
+## 8. Testing requirements
+
+- A labelled eval set (fixed set of real or synthetic leads with known good/bad verdicts) before any Hunter quality work, so prompt/stage changes can be regression-tested.
+- RLS policy tests against a live or ephemeral Postgres (the `@electric-sql/pglite` devDependency is present but not currently wired into such a test) — especially critical before any RLS rewrite for team workspaces.
+- Broader jsdom coverage for `src/*.js` views beyond the current single `ui.test.js`, particularly before CRM/dashboard changes.
+- New tests for any new rate-limited route, new schema-validated tool call, and any new table's RLS policies, consistent with existing conventions.
+
+## 9. Potential risks and technical blockers
+
+- **Agency/team workspaces** is the dominant structural risk: it requires rewriting RLS across nearly every table, which is invasive and must be done carefully to avoid data leaks between tenants.
+- **Opportunity monitoring** needs a scheduling/queue mechanism that doesn't exist in the current Vercel-functions-only deployment; introducing one (cron, queue, or external scheduler) is new infrastructure, not just new code.
+- **No Hunter eval set** means any "improvement" to the Hunter pipeline currently can't be objectively measured — a real regression risk for feature 2 and a prerequisite risk for feature 6.
+- **Stateless Hunter stages**: the browser is the sole holder of in-progress hunt state; monitoring (running Hunter unattended) will need that state moved server-side, which touches the core pipeline design.
+- **Rate limiting is per-instance in production** (Redis not yet provisioned) — scaling up usage (e.g., via monitoring running many hunts automatically) makes this gap more consequential sooner.
+- Possible stale test-count claim in `CLAUDE.md` (states "134 tests" for `safeFetch`; the test file itself has 7 top-level assertions — likely reconciled by nested `expect()` calls, not re-verified in this pass, flagged for anyone revisiting that number).
+
+## 10. Effort estimates
+
+| Phase | Nature | Rough effort |
+|---|---|---|
+| AI cost optimization / research modes | Straightforward — builds on existing usage/config code | Small (days) |
+| Opportunity scoring unification | Moderate — consolidates existing logic, one schema column | Small–medium (days to ~1 week) |
+| Client Hunter improvements (incl. eval set) | Moderate, but eval-set creation itself is labor-intensive (needs real labelled data) | Medium (1–2+ weeks, ongoing) |
+| CRM/pipeline improvements (reminders, automation) | Straightforward, incremental, no major schema upheaval | Small–medium (days to ~1 week) |
+| Universal ICP onboarding | Needs design + schema change (multi-profile) | Medium (~1 week design + build) |
+| Personalized outreach enhancements | Straightforward, mostly consumes richer upstream data | Small (days) |
+| Opportunity monitoring | Major — new scheduling infra, new tables, unattended Hunter runs | Large (major architectural work, multi-week) |
+| Agency workspaces / team accounts | Major — new multi-tenant data model, RLS rewrite across ~10 tables, auth model change | Large (the single biggest architectural effort in this plan, likely multi-week to multi-month depending on scope) |
+
+Straightforward/incremental: cost optimization, scoring unification, CRM automation, outreach enhancements, ICP onboarding (schema is additive, not a rewrite).
+Major architectural work: opportunity monitoring (new infra), agency/team workspaces (new data model + RLS rewrite), and — to a lesser extent — Client Hunter improvements once an eval set is factored in as a prerequisite.
+
+---
+
+## Phase 1 — AI Research Modes and Cost Optimization (complete)
+
+**Scope delivered:** three user-selectable research modes (Quick / Standard / Deep) for the Client Hunter pipeline, controlling model tier per stage and how many extra scout rounds a thin survivor pool may trigger. Standard is unchanged from pre-Phase-1 behavior and is the default for every existing caller that omits the parameter.
+
+**What was added:**
+- `server/researchModes.js` — new, centralized mode config: `resolveMode()` (validates/defaults), `tierFor(mode, stage)` (which of the two existing model tiers — strong/cheap — each stage uses per mode), `extraRoundsFor(mode)` (scout-retry budget per mode). No model id is ever named outside `server/config.js`; modes only choose between the two tiers it already resolves, so `HUNTER_MODEL`/`HUNTER_CHEAP_MODEL` env overrides keep working unchanged in every mode.
+- `server/hunter.js` — every stage (`scout`, `teardown`, `judge`, `vote`, `final`, `ruling`, `draft`) now resolves its model via `modelForStage(mode, stage)` instead of a stage-hardcoded tier; `runHuntStage()` resolves and threads `mode` into every stage call. A small efficiency fix: `teardownStage` now fetches each distinct proof URL once per batch instead of once per lead referencing it.
+- `api/hunt.js` — echoes back the server-resolved mode (`resolveMode(stageBody.mode)`) in every response, so the browser's run record always reflects what the server actually did, not whatever it sent.
+- `src/hunter.js` — a "Research mode" selector (Quick/Standard/Deep, segmented-button pattern already used elsewhere in the app) in the Hunter brief card, defaulting to Standard, with a one-line explanation per mode. The selected mode is stored on the in-progress run (`r.mode`) and sent with every stage call alongside the existing `runId`; the pipeline's extra-scout-round cap now reads from the same mode-aware table as the server.
+- No schema change, no new table, no new dependency, no new npm package.
+
+**Verification:** `npm test` (735 tests, including 19 new ones across `tests/researchModes.test.js` and a new "research modes" block in `tests/hunter.test.js` covering valid/invalid modes, default behavior, per-stage model selection in all three modes, env-override compatibility, cross-stage persistence, and usage/cost attribution under the actual model used) · `npm run lint` · `npm run build` — all green.
+
+**Deviations from the brief / notes:**
+- The brief's "avoid repeated AI calls for identical inputs where existing caching can be reused" was evaluated against `server/cache.js`'s `cached()` helper and deliberately **not** applied to any Hunter AI call: Hunter's evidence must stay fresh (teardown explicitly requires signals within 60 days), so caching a scout/teardown/judge response across requests would risk serving stale "evidence." The one safe, non-caching efficiency win taken instead was de-duplicating proof-page *fetches* (not Claude calls) within a single teardown batch.
+- Quick mode's "lighter research strategy" is implemented as two independent levers (cheap-tier models on every stage, zero extra scout rounds) rather than reducing the number of scouts/judges/voters or skipping any verification stage — the 8 scouts, 3 judges, 12 ballots, provenance check, and final confidence check run identically in all three modes, per the brief's instruction not to bypass verification.
+- `HUNTER_MAX_SEARCHES` (web-search cap per scout) was left untouched and mode-independent, to keep this phase's surface area to model tier + round count only, as scoped.
+- No usage-table schema change was made to persist `mode` on `api_usage` rows; the actual model used (which differs by mode) is already recorded per call, so cost reporting is accurate without a new column. The run's own `mode` is visible in the Hunter UI and is carried in the `hunts.result` JSONB blob for free (no migration needed) since the whole run object is already stored there.
+
+---
+
+*This plan is an audit-stage estimate based on static code inspection, not a committed schedule. Phase 1 has been implemented as described above. Await explicit approval before starting Phase 2.*

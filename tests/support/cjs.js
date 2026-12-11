@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 
 export const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const req = createRequire(import.meta.url);
-const abs = (p) => (/^(\.|\/|server\/|api\/|src\/)/.test(p) ? req.resolve(path.resolve(root, p)) : req.resolve(p));
+export const abs = (p) => (/^(\.|\/|server\/|api\/|src\/)/.test(p) ? req.resolve(path.resolve(root, p)) : req.resolve(p));
 
 // loadFresh('server/hunter.js', { '@anthropic-ai/sdk': Fake, 'server/safeFetch.js': { safeFetch } })
 // Returns the freshly-required module and a restore() that puts the require cache back.
