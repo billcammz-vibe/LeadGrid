@@ -66,16 +66,17 @@ LLM output that drives behavior goes through forced tool use + schema validation
 - **Data/auth:** Supabase (Postgres, Auth, RLS); SQL migrations in `supabase/migrations/` are the schema source of truth.
 - **AI:** Anthropic Claude — stronger model for scouts/rulings/drafts, cheaper model for high-volume Teardown/judge/ballot calls, both env-configurable. Server-side web search.
 - **Other services:** Google Places / Geocoding / PageSpeed Insights, Tavily, Upstash Redis (optional), Sentry (optional).
-- **Quality:** Vitest (570+ tests), ESLint, GitHub Actions CI on Node 22 (lint, schema check, tests, build), Dependabot.
+- **Quality:** Vitest (800+ tests), ESLint, GitHub Actions CI on Node 22 (lint, schema check, tests, build), Dependabot. A separate, non-CI evaluation framework (`eval/`) grades the Client Hunter's qualification decisions against a labelled dataset — see `docs/CLIENT_HUNTER_EVALUATION.md`.
 
 ## Layout
 
 - `src/` — SPA modules: `finder.js`, `drawer.js`, `crm.js`, `dashboard.js`, `calendar.js`, `hunter.js`, `opportunityScore.js` (Finder's preliminary opportunity score — mirrors `server/opportunityScore.js`), `assistant.js`, `outreach.js`, `compliance.js`, `suppress.js`, `router.js`, `sb.js` (Supabase client), `state.js`, `helpers.js` (escaping), `scrub.js`, `usage.js`.
 - `api/` — thin Vercel handlers (one per route) that call into `server/`.
-- `server/` — shared backend logic: `safeFetch.js`, `requireAuth.js`, `hunter.js`, `researchModes.js` (Quick/Standard/Deep mode → model-tier mapping), `opportunityScore.js` (unified score formula + Hunter adapter), `extractSocials.js`, `siteAudit.js`, `placesSearch.js`, `geocode.js`, `summarizeReviews.js`, `generateEmail.js`, `assistant.js`, `compliance.js`, `suppression.js`, `cache.js`, `usage.js`, `observe.js`, `scrub.js`, `logger.js`, `config.js`, `schema.js`.
+- `server/` — shared backend logic: `safeFetch.js`, `requireAuth.js`, `hunter.js`, `researchModes.js` (Quick/Standard/Deep mode → model-tier mapping), `opportunityScore.js` (unified score formula + Hunter adapter), `extractSocials.js`, `siteAudit.js`, `placesSearch.js`, `geocode.js`, `summarizeReviews.js`, `generateEmail.js`, `assistant.js`, `compliance.js`, `suppression.js`, `cache.js`, `usage.js`, `observe.js`, `scrub.js`, `logger.js`, `config.js`, `schema.js`, `huntOrchestrator.js` (Node-side sequencer over `hunter.js`'s real stages — the Client Hunter evaluation framework's testing seam; never used by `api/`).
 - `supabase/migrations/` — schema source of truth, numbered/timestamped.
-- `tests/` — Vitest; mirrors `server/`/`src/` modules by name (e.g. `safeFetch.test.js`, `requireAuth.test.js`, `hunter.test.js`).
-- `docs/SETUP.md` — credentials, migrations, deployment. `docs/COMPLIANCE.md` — outreach compliance scope.
+- `tests/` — Vitest; mirrors `server/`/`src/` modules by name (e.g. `safeFetch.test.js`, `requireAuth.test.js`, `hunter.test.js`, `huntOrchestrator.test.js`, `evalHunter.test.js`).
+- `eval/` — the Client Hunter evaluation framework: `cases/*.json` (labelled dataset), `lib.js` (pure grading/metrics logic), `run.js` (CLI runner — real, paid Claude calls; never run from `npm test`/CI), `out/` (gitignored results). See `docs/CLIENT_HUNTER_EVALUATION.md`.
+- `docs/SETUP.md` — credentials, migrations, deployment. `docs/COMPLIANCE.md` — outreach compliance scope. `docs/CLIENT_HUNTER_EVALUATION.md` — the evaluation framework's dataset format, commands and metrics.
 - `scripts/` — `check-inline-handlers.mjs` (lint gate), `build-schema.mjs`, `screenshots.mjs`, `demo-check.mjs`.
 
 ## Commands
@@ -94,13 +95,14 @@ npm run build                # production build
 npm run build:demo           # VITE_DEMO_MODE=true build, no live APIs/keys
 npm run screenshots
 npm run demo:check
+node eval/run.js                # Client Hunter evaluation — real paid Claude calls, not part of CI; see docs/CLIENT_HUNTER_EVALUATION.md
 ```
 
 CI (GitHub Actions, Node 22): lint → schema check → test → build.
 
 ## Known gaps / what's next
 
-- No measured precision/recall for the Hunter — no labelled eval set yet.
+- The Hunter evaluation dataset (`eval/cases/`) has 7 cases, all synthetic — enough to validate the format and runner, not yet enough (or real enough) for a measured precision/recall claim; see `docs/CLIENT_HUNTER_EVALUATION.md`'s "Limitations".
 - Rate limiting is per-instance in production until Upstash Redis is provisioned; verified only against mocks and an unreachable endpoint.
 - Third-party API JSON responses have no size cap; Anthropic SDK timeouts/retries are its own defaults, not set here.
 - Legacy `VITE_GOOGLE_API_KEY` fallback still in server code — should be dropped.
@@ -165,4 +167,4 @@ Report: (1) what LeadGrid currently does, (2) what is already implemented from t
 
 Stop after completing the audit and roadmap. Wait for explicit user approval before implementing anything.
 
-**Status:** Phase 0 audit complete (`docs/LEADGRID_UPGRADE_PLAN.md`). Phase 1 (AI research modes and cost optimization — see the "Research modes" note under Client Hunter pipeline above, and `server/researchModes.js`) is complete. Phase 2 (unified opportunity scoring — see the "Opportunity score" note below, and `server/opportunityScore.js`) is complete; its outcome and any deviations are recorded in `docs/LEADGRID_UPGRADE_PLAN.md`'s "Phase 2" section. Phase 3 has not started — wait for explicit approval before starting it.
+**Status:** Phase 0 audit complete (`docs/LEADGRID_UPGRADE_PLAN.md`). Phase 1 (AI research modes and cost optimization — see the "Research modes" note under Client Hunter pipeline above, and `server/researchModes.js`) is complete. Phase 2 (unified opportunity scoring — see the "Opportunity score" note below, and `server/opportunityScore.js`) is complete. Phase 3 (Client Hunter Evaluation and Quality Framework — a labelled dataset, CLI runner and metrics for the Teardown's qualification decision, plus `server/huntOrchestrator.js` as a testing seam for full-discovery mode comparisons; see `docs/CLIENT_HUNTER_EVALUATION.md`) is complete. Outcomes and any deviations for every phase are recorded in `docs/LEADGRID_UPGRADE_PLAN.md`. Phase 4 has not started — wait for explicit approval before starting it.

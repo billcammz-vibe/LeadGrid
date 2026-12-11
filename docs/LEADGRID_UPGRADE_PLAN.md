@@ -170,4 +170,96 @@ Weights sum to 100 and are **a reasoned starting point, not a statistically fitt
 
 ---
 
-*This plan is an audit-stage estimate based on static code inspection, not a committed schedule. Phases 1 and 2 have been implemented as described above. Await explicit approval before starting Phase 3.*
+## Phase 3 — Client Hunter Evaluation and Quality Framework (complete)
+
+**Architecture:** the real Hunter pipeline discovers leads itself (8 scouts search the live web),
+so there is no fixed set of "real businesses" to re-run full discovery against for a repeatable
+score. What is stable and gradable is the step right after discovery — given one candidate lead
+(name, need, proof URL, and the text that proof page contains), does `teardownStage` (and, if
+kept, the 3 judges + the non-AI `score` stage) correctly call it `qualified` / `not_qualified` /
+`insufficient_evidence`? The framework grades exactly that, by calling `server/hunter.js`'s own
+`runHuntStage()` per case — no stage logic, prompt, schema or scoring formula is reimplemented.
+Full multi-lead discovery (8 scouts → 12 ballots → final check) is not graded against labels
+(there is no fixed ground truth for "what today's live web contains"), but a new, minimal
+sequencer, `server/huntOrchestrator.js`, was added so that discovery CAN be run and compared
+descriptively across research modes — it is the "smallest necessary testing seam" the architecture
+required (see its file header and `docs/CLIENT_HUNTER_EVALUATION.md`'s "What is actually being
+evaluated"): the real orchestration loop (scout rounds, ballot tallying, the final-check
+swap-on-agreed-objection loop) lives only in `src/hunter.js`, which is irreducibly coupled to the
+browser (DOM, `crypto.randomUUID()`, `paint()` calls throughout) and cannot run in Node, so this
+module reuses every real stage function and only adds the mechanical sequencing glue, mirrored
+step-for-step from `src/hunter.js`'s `pipeline()`/`runVotes()`/`runFinalChecks()`. It never writes
+to Supabase (`createTracker({ db: null })`) and never crosses `api/hunt.js`'s HTTP boundary, so
+there is nothing to "bypass" — `requireAuth`/`rateLimit` exist only at that boundary.
+
+**Dataset contents and label sources:** `eval/cases/*.json`, 7 hand-authored cases, **all marked
+`synthetic: true`** — fabricated businesses, reviews and job postings, never presented as real.
+3 `qualified`, 3 `not_qualified` (one each for `proof_mismatch`, `stale`, `chain`), 1
+`insufficient_evidence` (proof page blocked). Each case's `fetchedPages` supplies the exact proof
+text instead of a live fetch — a reuse of the require-cache swap `tests/hunter.test.js` already
+uses for `safeFetch`, not a new mechanism — so these cases cost real Claude calls when run but
+touch no network. `eval/lib.js`'s `validateCase()` enforces the schema (unique id, one of the
+three verdict labels, non-empty `notes`, `fetchedPages` present iff `synthetic: true`) and is
+itself checked by `tests/evalHunter.test.js` against every file in the dataset on every `npm
+test` run. No `synthetic: false` case exists yet — adding real, personally-reviewed ones is future
+work, deliberately left for whoever reviews a real lead by hand, not fabricated here.
+
+**Evaluation commands:** `node eval/run.js` (every case, mode=standard, needs a real
+`ANTHROPIC_API_KEY`, costs money), `--mode=quick|deep`, `--case=<id>`, `--repeat=N` (score
+consistency across N runs of the same case), `--compare-modes` (every case under quick/standard/
+deep, prints and saves a side-by-side table). Never run from `npm test` or CI. Results land under
+`eval/out/*.json` (gitignored).
+
+**Metrics implemented (`eval/lib.js`'s `computeMetrics`):** precision/recall/FPR/FNR (positive
+class = `qualified`), insufficient-evidence rate (both measured and expected), evidence-provenance
+validity, cost per business, average time per business, plus `scoreConsistency()` (mean/stdDev/
+min/max of the opportunity score across `--repeat` runs of one case). Below 10 graded cases,
+precision/recall/FPR/FNR come back `null` with an explicit `sampleSizeWarning` rather than a
+number implying more confidence than the sample supports; `null` ("unavailable") is always kept
+distinct from a real, measured `0`. The checked-in dataset has 7 cases — deliberately below that
+threshold, so running it today will itself show the withheld-metrics message. That is intentional:
+this phase ships a validated format and a working runner, not a claim of measured accuracy.
+
+**Mode comparison:** implemented (`--compare-modes`) but not run for this report — it requires a
+real `ANTHROPIC_API_KEY` and spends real money, which this audit-only writeup did not do. The
+report format itself (per-case verdict/cost/time/score across all three modes, plus a count of
+cases whose verdict changed by mode) deliberately does not assume Deep is better than Standard or
+Quick; it only prints what each mode actually did, for a human to read.
+
+**Tests added:** 28 new tests, $0 cost, no network, no live external site:
+- `tests/evalHunter.test.js` (24 tests) — pure grading/metrics logic (`verdictFromTeardown`,
+  `computeMetrics`'s sample-size guard and confusion-matrix math, `scoreConsistency`) and dataset
+  schema validation against every file in `eval/cases/`.
+- `tests/huntOrchestrator.test.js` (4 tests) — a full scripted scout → teardown → judges → votes →
+  final-check (including the swap-on-agreed-objection path) → score → draft run against the same
+  `FakeAnthropic`/fake-`safeFetch` fixtures `tests/hunter.test.js` already uses, plus a
+  zero-survivor run and the 12-voter roster shape.
+
+**Files added:** `server/huntOrchestrator.js`, `eval/lib.js`, `eval/run.js`, `eval/cases/*.json`
+(7 files), `tests/evalHunter.test.js`, `tests/huntOrchestrator.test.js`,
+`docs/CLIENT_HUNTER_EVALUATION.md`. **Files modified:** `.gitignore` (`eval/out/`). Nothing in
+`server/hunter.js`, `src/hunter.js`, any Hunter prompt, any removal code, or Phase 2's scoring
+weights was changed.
+
+**Build/lint/test results:** `npm test` (811/811, up from 783 pre-Phase-3), `npm run lint`,
+`npm run schema:check` (no drift — no schema change this phase), `npm run build` all pass.
+
+**Remaining limitations:**
+- 7 cases, all synthetic — not yet a real-world accuracy measurement; see
+  `docs/CLIENT_HUNTER_EVALUATION.md`'s "Limitations" for the full list (grades admission only, not
+  ranking/voting; cases use absolute dates that will eventually need bumping forward to keep
+  testing "stale" rather than drifting into testing something else; a case's `fetchedPages` text
+  is truncated at the same ~1,800-char limit the real Teardown uses, by design).
+- The mode-comparison report has not been run against real cases in this phase (no spend was
+  authorized for an audit/implementation report); `eval/run.js` was syntax-checked and its dataset
+  loader/validation path smoke-tested, and its pure grading logic is unit-tested, but it has not
+  yet been exercised end-to-end against live Claude calls.
+- `server/huntOrchestrator.js`'s sequencing logic (round looping, vote tallying, the final-check
+  swap loop) is new code, mirrored by hand from `src/hunter.js` — it is covered by
+  `tests/huntOrchestrator.test.js` today, but, like every hand-mirrored pair in this codebase
+  (`EXTRA_ROUNDS`, `scoreOpportunity`), it can silently drift from the browser's real behavior if
+  one side is changed without the other.
+
+---
+
+*This plan is an audit-stage estimate based on static code inspection, not a committed schedule. Phases 1, 2 and 3 have been implemented as described above. Await explicit approval before starting Phase 4.*

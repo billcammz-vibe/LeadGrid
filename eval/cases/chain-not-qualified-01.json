@@ -1,0 +1,25 @@
+{
+  "id": "chain-not-qualified-01",
+  "synthetic": true,
+  "source": "hand-authored for the initial Phase 3 dataset",
+  "verdict": "not_qualified",
+  "notes": "Fabricated scenario where the proof genuinely supports the complaint, but the fetched page itself reveals the business is a large national chain with its own corporate IT/marketing department — a real signal attached to a lead that was never going to hire an independent freelancer, which the Teardown should remove as 'chain'.",
+  "brief": {
+    "offer": "Booking websites for local clinics", "price": "$2k", "idealClient": "Independent dental clinics", "area": "Toronto",
+    "senderName": "Jo Rivera", "senderCompany": "Rivera Web", "senderSite": "https://rivera.test",
+    "senderCity": "Toronto", "senderAddress": "1 Main St, Toronto, ON", "unsubscribe": "stop@rivera.test"
+  },
+  "lead": {
+    "name": "SmileCorp National Dental #214 (fictional)",
+    "link": "https://smilecorp.example.test/location-214",
+    "need": "A review complains about not being able to book a cleaning online.",
+    "contact": "https://smilecorp.example.test/contact",
+    "proof": [
+      { "url": "https://reviews.example.test/smilecorp-214", "shows": "A recent review complaining about no online booking at this location.", "date": "2026-11-22" }
+    ]
+  },
+  "fetchedPages": {
+    "https://smilecorp.example.test/location-214": { "ok": true, "text": "SmileCorp National Dental — over 400 locations across North America. Part of SmileCorp Holdings, a publicly traded dental services company with its own in-house marketing and IT department." },
+    "https://reviews.example.test/smilecorp-214": { "ok": true, "text": "2 stars, posted November 2026. 'Can't believe a company this size has no way to book a cleaning online, have to call every time.'" }
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "id": "bakery-mismatch-01",
+  "synthetic": true,
+  "source": "hand-authored for the initial Phase 3 dataset",
+  "verdict": "not_qualified",
+  "notes": "Fabricated scenario where the fetched proof page does NOT actually say what the scout claimed (the review is about slow service, not about a website or booking problem) — this should be removed as proof_mismatch, not kept.",
+  "brief": {
+    "offer": "Booking websites for small restaurants", "price": "$1.5k", "idealClient": "Independent bakeries", "area": "Vancouver",
+    "senderName": "Jo Rivera", "senderCompany": "Rivera Web", "senderSite": "https://rivera.test",
+    "senderCity": "Vancouver", "senderAddress": "1 Main St, Vancouver, BC", "unsubscribe": "stop@rivera.test"
+  },
+  "lead": {
+    "name": "Oak Street Bakery (fictional)",
+    "link": "https://oak-street-bakery.example.test/",
+    "need": "Reviews complain the bakery has no online ordering and customers can't reserve custom cakes ahead of time.",
+    "contact": "https://oak-street-bakery.example.test/contact",
+    "proof": [
+      { "url": "https://reviews.example.test/oak-street-bakery", "shows": "A recent review complaining about no online ordering.", "date": "2026-11-15" }
+    ]
+  },
+  "fetchedPages": {
+    "https://oak-street-bakery.example.test/": { "ok": true, "text": "Oak Street Bakery — fresh bread daily. Open 7am-6pm." },
+    "https://reviews.example.test/oak-street-bakery": { "ok": true, "text": "4 stars. 'Great croissants but the line is always long on weekends. Staff were friendly though.'" }
+  }
+}

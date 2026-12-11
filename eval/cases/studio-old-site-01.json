@@ -1,0 +1,25 @@
+{
+  "id": "studio-old-site-01",
+  "synthetic": true,
+  "source": "hand-authored for the initial Phase 3 dataset",
+  "verdict": "qualified",
+  "notes": "Fabricated scenario built around the 'old website' signal rather than a review: the fetched page itself is the proof (visibly outdated, no booking, built with an old template) and directly backs the claim.",
+  "brief": {
+    "offer": "Booking websites for yoga and pilates studios", "price": "$1.6k", "idealClient": "Independent yoga studios", "area": "Halifax",
+    "senderName": "Jo Rivera", "senderCompany": "Rivera Web", "senderSite": "https://rivera.test",
+    "senderCity": "Halifax", "senderAddress": "1 Main St, Halifax, NS", "unsubscribe": "stop@rivera.test"
+  },
+  "lead": {
+    "name": "Harbourview Yoga (fictional)",
+    "link": "https://harbourview-yoga.example.test/",
+    "need": "The studio's own website is a plain static page with no class schedule or online booking, last updated years ago.",
+    "contact": "https://harbourview-yoga.example.test/contact",
+    "proof": [
+      { "url": "https://harbourview-yoga.example.test/", "shows": "The homepage itself has no class schedule, no booking link, and a copyright notice reading 2019.", "date": "2026-11-27" }
+    ]
+  },
+  "fetchedPages": {
+    "https://harbourview-yoga.example.test/": { "ok": true, "text": "Harbourview Yoga. Call 555-0100 for class times. Site last updated 2019." },
+    "https://harbourview-yoga.example.test/contact": { "ok": true, "text": "Contact us by phone." }
+  }
+}

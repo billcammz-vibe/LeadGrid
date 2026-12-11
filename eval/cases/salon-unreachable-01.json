@@ -1,0 +1,25 @@
+{
+  "id": "salon-unreachable-01",
+  "synthetic": true,
+  "source": "hand-authored for the initial Phase 3 dataset",
+  "verdict": "insufficient_evidence",
+  "notes": "Fabricated scenario where the only proof page cannot be opened at all (blocks automated fetches) — the pipeline removes this as unverifiable, which is correctly 'insufficient evidence', not 'not qualified': the lead might be perfectly real, it just can't be checked.",
+  "brief": {
+    "offer": "Booking websites for hair salons", "price": "$1.8k", "idealClient": "Independent hair salons", "area": "Calgary",
+    "senderName": "Jo Rivera", "senderCompany": "Rivera Web", "senderSite": "https://rivera.test",
+    "senderCity": "Calgary", "senderAddress": "1 Main St, Calgary, AB", "unsubscribe": "stop@rivera.test"
+  },
+  "lead": {
+    "name": "Luxe Hair Studio (fictional)",
+    "link": "https://luxe-hair-studio.example.test/",
+    "need": "A review complains about not being able to book a cut online.",
+    "contact": "https://luxe-hair-studio.example.test/contact",
+    "proof": [
+      { "url": "https://reviews.example.test/luxe-hair-studio", "shows": "Review complaining about no online booking.", "date": "2026-11-20" }
+    ]
+  },
+  "fetchedPages": {
+    "https://luxe-hair-studio.example.test/": { "ok": false, "status": 403, "text": "" },
+    "https://reviews.example.test/luxe-hair-studio": { "ok": false, "status": 403, "text": "" }
+  }
+}

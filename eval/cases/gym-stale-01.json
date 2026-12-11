@@ -1,0 +1,25 @@
+{
+  "id": "gym-stale-01",
+  "synthetic": true,
+  "source": "hand-authored for the initial Phase 3 dataset",
+  "verdict": "not_qualified",
+  "notes": "Fabricated scenario where the proof genuinely supports the claim but is clearly dated well over 60 days before the brief's implied 'today' used in this dataset (2026-11-28, matching the other cases) — should be removed as stale.",
+  "brief": {
+    "offer": "Booking websites for boutique gyms", "price": "$2.5k", "idealClient": "Independent gyms", "area": "Montreal",
+    "senderName": "Jo Rivera", "senderCompany": "Rivera Web", "senderSite": "https://rivera.test",
+    "senderCity": "Montreal", "senderAddress": "1 Main St, Montreal, QC", "unsubscribe": "stop@rivera.test"
+  },
+  "lead": {
+    "name": "Ironclad Fitness (fictional)",
+    "link": "https://ironclad-fitness.example.test/",
+    "need": "A review from months ago complains there is no way to book a class online.",
+    "contact": "https://ironclad-fitness.example.test/contact",
+    "proof": [
+      { "url": "https://reviews.example.test/ironclad-fitness", "shows": "An old review about no class booking.", "date": "2026-06-02" }
+    ]
+  },
+  "fetchedPages": {
+    "https://ironclad-fitness.example.test/": { "ok": true, "text": "Ironclad Fitness — strength training gym. Drop in or call ahead." },
+    "https://reviews.example.test/ironclad-fitness": { "ok": true, "text": "3 stars, posted June 2026. 'Good equipment but you can't book a class spot online, have to call.'" }
+  }
+}

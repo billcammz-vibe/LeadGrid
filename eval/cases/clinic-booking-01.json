@@ -1,0 +1,25 @@
+{
+  "id": "clinic-booking-01",
+  "synthetic": true,
+  "source": "hand-authored for the initial Phase 3 dataset",
+  "verdict": "qualified",
+  "notes": "Fabricated business and fabricated review text (not a real business), built so the fetched proof text clearly and recently supports the scout's claim — the easy case the Teardown should keep.",
+  "brief": {
+    "offer": "Booking websites for local clinics", "price": "$2k", "idealClient": "Dental clinics", "area": "Toronto",
+    "senderName": "Jo Rivera", "senderCompany": "Rivera Web", "senderSite": "https://rivera.test",
+    "senderCity": "Toronto", "senderAddress": "1 Main St, Toronto, ON", "unsubscribe": "stop@rivera.test"
+  },
+  "lead": {
+    "name": "Maple Dental (fictional)",
+    "link": "https://maple-dental.example.test/",
+    "need": "Patients complain in reviews they can never get through to book an appointment and the clinic has no online booking.",
+    "contact": "https://maple-dental.example.test/contact",
+    "proof": [
+      { "url": "https://reviews.example.test/maple-dental", "shows": "A 2-star review posted this month says callers are put on hold for 20 minutes and there is no way to book online.", "date": "2026-11-28" }
+    ]
+  },
+  "fetchedPages": {
+    "https://maple-dental.example.test/": { "ok": true, "text": "Maple Dental — general and family dentistry. Call us to book your appointment. No online booking available." },
+    "https://reviews.example.test/maple-dental": { "ok": true, "text": "2 stars, posted November 2026. 'Been trying to book a cleaning for two weeks. Phone rings for 20 minutes, no voicemail, and there is no way to book online. Lost a customer.'" }
+  }
+}

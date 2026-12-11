@@ -1,0 +1,25 @@
+{
+  "id": "vet-hiring-01",
+  "synthetic": true,
+  "source": "hand-authored for the initial Phase 3 dataset",
+  "verdict": "qualified",
+  "notes": "Fabricated scenario built around a hiring-now signal (growth) with a fresh, directly supporting proof page — a second, different qualifying pattern from the booking-complaint case so the dataset is not all one scenario shape.",
+  "brief": {
+    "offer": "Booking and intake websites for veterinary clinics", "price": "$2.2k", "idealClient": "Independent vet clinics", "area": "Ottawa",
+    "senderName": "Jo Rivera", "senderCompany": "Rivera Web", "senderSite": "https://rivera.test",
+    "senderCity": "Ottawa", "senderAddress": "1 Main St, Ottawa, ON", "unsubscribe": "stop@rivera.test"
+  },
+  "lead": {
+    "name": "Riverside Vet Clinic (fictional)",
+    "link": "https://riverside-vet.example.test/",
+    "need": "Just posted a job ad for a front-desk coordinator and mentions being overwhelmed with phone bookings.",
+    "contact": "https://riverside-vet.example.test/contact",
+    "proof": [
+      { "url": "https://jobs.example.test/riverside-vet-frontdesk", "shows": "Job posting says they need help because the phone never stops ringing for appointment bookings.", "date": "2026-11-25" }
+    ]
+  },
+  "fetchedPages": {
+    "https://riverside-vet.example.test/": { "ok": true, "text": "Riverside Vet Clinic — full-service veterinary care. Call to book." },
+    "https://jobs.example.test/riverside-vet-frontdesk": { "ok": true, "text": "Now hiring: Front Desk Coordinator. We are growing fast and our phone lines are constantly busy with people trying to book appointments. Must be comfortable in a fast-paced environment." }
+  }
+}
