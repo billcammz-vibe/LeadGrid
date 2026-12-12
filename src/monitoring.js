@@ -136,7 +136,8 @@ function statusLine(m){
 function signalRow(s){
   const lead=leadById(s.leadId);
   const acts=s.status==='new'
-    ?`<button class="btn ghost" style="padding:4px 9px;font-size:11.5px" data-action="signal-convert" data-id="${escAttr(s.id)}">${ic('plus','',12)} Follow up</button>
+    ?`<button class="btn ghost" style="padding:4px 9px;font-size:11.5px" data-action="signal-outreach" data-id="${escAttr(s.id)}">${ic('spark','',12)} Draft outreach</button>
+      <button class="btn ghost" style="padding:4px 9px;font-size:11.5px" data-action="signal-convert" data-id="${escAttr(s.id)}">${ic('plus','',12)} Follow up</button>
       <button class="btn ghost" style="padding:4px 9px;font-size:11.5px;color:#F87171" data-action="signal-dismiss" data-id="${escAttr(s.id)}">Dismiss</button>`
     :`<span style="font-size:11px;color:var(--dim)">${s.status==='converted'?'Converted to follow-up':'Dismissed'}</span>`;
   return `<div class="histrow" style="align-items:center">

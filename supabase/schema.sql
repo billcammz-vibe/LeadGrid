@@ -2,7 +2,7 @@
 -- GENERATED FILE — DO NOT EDIT BY HAND.
 -- This is a snapshot of the database as it looks after every file in supabase/migrations/ has run
 -- (the migrations are the single source of truth). Regenerate it with:   npm run schema
--- It was built from: 20261213000000_lead_monitoring.sql
+-- It was built from: 20261214000000_outreach_drafts.sql
 --
 -- Fresh project, no CLI:  paste this whole file into the Supabase SQL editor and run it ONCE.
 -- Fresh project, CLI:     don't use this file — run `supabase db push` (it applies the migrations).
@@ -281,6 +281,37 @@ CREATE TABLE public.leads (
 );
 
 --
+-- Name: outreach_drafts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.outreach_drafts (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    owner_id uuid DEFAULT auth.uid() NOT NULL,
+    lead_id text NOT NULL,
+    signal_id uuid,
+    objective text NOT NULL,
+    objective_label text,
+    subject text DEFAULT ''::text NOT NULL,
+    body text DEFAULT ''::text NOT NULL,
+    status text DEFAULT 'draft'::text NOT NULL,
+    evidence jsonb DEFAULT '[]'::jsonb NOT NULL,
+    message_hash text,
+    model text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    sent_at timestamp with time zone,
+    replied_at timestamp with time zone,
+    closed_at timestamp with time zone,
+    CONSTRAINT outreach_drafts_body_check CHECK ((char_length(body) <= 8000)),
+    CONSTRAINT outreach_drafts_objective_check CHECK (((char_length(objective) >= 1) AND (char_length(objective) <= 60))),
+    CONSTRAINT outreach_drafts_objective_label_check CHECK (((objective_label IS NULL) OR (char_length(objective_label) <= 120))),
+    CONSTRAINT outreach_drafts_replied_consistency CHECK (((replied_at IS NULL) OR (sent_at IS NOT NULL))),
+    CONSTRAINT outreach_drafts_sent_consistency CHECK ((((status = ANY (ARRAY['draft'::text, 'reviewed'::text])) AND (sent_at IS NULL)) OR ((status = ANY (ARRAY['sent'::text, 'replied'::text, 'follow_up_due'::text])) AND (sent_at IS NOT NULL)) OR (status = 'closed'::text))),
+    CONSTRAINT outreach_drafts_status_check CHECK ((status = ANY (ARRAY['draft'::text, 'reviewed'::text, 'sent'::text, 'replied'::text, 'follow_up_due'::text, 'closed'::text]))),
+    CONSTRAINT outreach_drafts_subject_check CHECK ((char_length(subject) <= 200))
+);
+
+--
 -- Name: reps; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -423,6 +454,13 @@ ALTER TABLE ONLY public.leads
     ADD CONSTRAINT leads_pkey PRIMARY KEY (id);
 
 --
+-- Name: outreach_drafts outreach_drafts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.outreach_drafts
+    ADD CONSTRAINT outreach_drafts_pkey PRIMARY KEY (id);
+
+--
 -- Name: reps reps_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -547,6 +585,30 @@ CREATE INDEX leads_owner_id ON public.leads USING btree (owner_id);
 CREATE UNIQUE INDEX leads_source_id_unique ON public.leads USING btree (owner_id, source_id) WHERE (source_id IS NOT NULL);
 
 --
+-- Name: outreach_drafts_active_objective_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX outreach_drafts_active_objective_idx ON public.outreach_drafts USING btree (lead_id, objective, COALESCE(objective_label, ''::text)) WHERE (status <> 'closed'::text);
+
+--
+-- Name: outreach_drafts_lead_sent_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX outreach_drafts_lead_sent_idx ON public.outreach_drafts USING btree (lead_id, sent_at DESC) WHERE (sent_at IS NOT NULL);
+
+--
+-- Name: outreach_drafts_owner_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX outreach_drafts_owner_id_idx ON public.outreach_drafts USING btree (owner_id);
+
+--
+-- Name: outreach_drafts_signal_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX outreach_drafts_signal_id_idx ON public.outreach_drafts USING btree (signal_id) WHERE (signal_id IS NOT NULL);
+
+--
 -- Name: reps_owner_id; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -599,6 +661,12 @@ CREATE TRIGGER lead_signals_set_updated_at BEFORE UPDATE ON public.lead_signals 
 --
 
 CREATE TRIGGER leads_set_updated_at BEFORE UPDATE ON public.leads FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+--
+-- Name: outreach_drafts outreach_drafts_set_updated_at; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER outreach_drafts_set_updated_at BEFORE UPDATE ON public.outreach_drafts FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
 
 --
 -- Name: suppressions suppressions_only_lift; Type: TRIGGER; Schema: public; Owner: -
@@ -723,6 +791,27 @@ ALTER TABLE ONLY public.leads
 
 ALTER TABLE ONLY public.leads
     ADD CONSTRAINT leads_rep_id_fkey FOREIGN KEY (rep_id) REFERENCES public.reps(id) ON DELETE SET NULL;
+
+--
+-- Name: outreach_drafts outreach_drafts_lead_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.outreach_drafts
+    ADD CONSTRAINT outreach_drafts_lead_id_fkey FOREIGN KEY (lead_id) REFERENCES public.leads(id) ON DELETE CASCADE;
+
+--
+-- Name: outreach_drafts outreach_drafts_owner_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.outreach_drafts
+    ADD CONSTRAINT outreach_drafts_owner_id_fkey FOREIGN KEY (owner_id) REFERENCES auth.users(id) ON DELETE CASCADE;
+
+--
+-- Name: outreach_drafts outreach_drafts_signal_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.outreach_drafts
+    ADD CONSTRAINT outreach_drafts_signal_id_fkey FOREIGN KEY (signal_id) REFERENCES public.lead_signals(id) ON DELETE SET NULL;
 
 --
 -- Name: reps reps_owner_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
@@ -1071,6 +1160,46 @@ CREATE POLICY leads_select_own ON public.leads FOR SELECT TO authenticated USING
 CREATE POLICY leads_update_own ON public.leads FOR UPDATE TO authenticated USING ((owner_id = ( SELECT auth.uid() AS uid))) WITH CHECK (((owner_id = ( SELECT auth.uid() AS uid)) AND ((rep_id IS NULL) OR (EXISTS ( SELECT 1
    FROM public.reps r
   WHERE ((r.id = leads.rep_id) AND (r.owner_id = ( SELECT auth.uid() AS uid))))))));
+
+--
+-- Name: outreach_drafts; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.outreach_drafts ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: outreach_drafts outreach_drafts_delete_own; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY outreach_drafts_delete_own ON public.outreach_drafts FOR DELETE TO authenticated USING ((EXISTS ( SELECT 1
+   FROM public.leads l
+  WHERE ((l.id = outreach_drafts.lead_id) AND (l.owner_id = ( SELECT auth.uid() AS uid))))));
+
+--
+-- Name: outreach_drafts outreach_drafts_insert_own; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY outreach_drafts_insert_own ON public.outreach_drafts FOR INSERT TO authenticated WITH CHECK (((owner_id = ( SELECT auth.uid() AS uid)) AND (EXISTS ( SELECT 1
+   FROM public.leads l
+  WHERE ((l.id = outreach_drafts.lead_id) AND (l.owner_id = ( SELECT auth.uid() AS uid)))))));
+
+--
+-- Name: outreach_drafts outreach_drafts_select_own; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY outreach_drafts_select_own ON public.outreach_drafts FOR SELECT TO authenticated USING ((EXISTS ( SELECT 1
+   FROM public.leads l
+  WHERE ((l.id = outreach_drafts.lead_id) AND (l.owner_id = ( SELECT auth.uid() AS uid))))));
+
+--
+-- Name: outreach_drafts outreach_drafts_update_own; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY outreach_drafts_update_own ON public.outreach_drafts FOR UPDATE TO authenticated USING ((EXISTS ( SELECT 1
+   FROM public.leads l
+  WHERE ((l.id = outreach_drafts.lead_id) AND (l.owner_id = ( SELECT auth.uid() AS uid)))))) WITH CHECK (((owner_id = ( SELECT auth.uid() AS uid)) AND (EXISTS ( SELECT 1
+   FROM public.leads l
+  WHERE ((l.id = outreach_drafts.lead_id) AND (l.owner_id = ( SELECT auth.uid() AS uid)))))));
 
 --
 -- Name: reps; Type: ROW SECURITY; Schema: public; Owner: -

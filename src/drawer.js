@@ -9,6 +9,8 @@ import {historyFor,HISTORY_KINDS,LOGGABLE_KINDS,addHistory} from './history.js';
 import {tasksForLead,openTaskModal,completeTask,cancelTask,rescheduleTask} from './tasks.js';
 import {consentSectionHtml,saveConsentFromDrawer,suppressFromDrawer} from './compliance.js';
 import {monitoringSectionHtml,toggleMonitoring,saveMonitorSettings,dismissSignal,convertSignalToTask} from './monitoring.js';
+import {outreachSectionHtml,pickObjective,setCustomLabel,pickSignal,checkEvidence,generateDraft,saveDraftEdits,
+  markReviewed,markSent,markReplied,closeDraft,createFollowUpFromDraft,viewDraft} from './outreachDrafts.js';
 
 // Website row in Details: link + (once checked) a compact speed/mobile/HTTPS/booking readout,
 // plus a Check now / Re-check / Retry action. PageSpeed audits are slow, so this is on-demand,
@@ -112,6 +114,9 @@ export function openLead(id){
       <div class="dsec"><div class="st">Opportunity monitoring</div>
         ${monitoringSectionHtml(l)}
       </div>
+      <div class="dsec"><div class="st">Outreach</div>
+        ${outreachSectionHtml(l)}
+      </div>
       <div class="dsec"><div class="st">History</div>
         <div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap">
           <select id="log-kind" class="emsubj" style="width:110px;margin:0">${LOGGABLE_KINDS.map(k=>`<option value="${escAttr(k)}">${esc((HISTORY_KINDS[k]||{}).label||k)}</option>`).join('')}</select>
@@ -170,12 +175,26 @@ delegate($('#drawer'),{
   'signal-dismiss':({id})=>dismissSignal(id),
   'signal-convert':({id})=>convertSignalToTask(id),
   'open-lead':({id})=>openLead(id),
+  'outreach-check':({id})=>checkEvidence(id),
+  'outreach-generate':({id})=>generateDraft(id),
+  'outreach-generate-active':()=>generateDraft(curDrawerLeadId),
+  'outreach-review':({data})=>markReviewed(data.id),
+  'outreach-sent':({data})=>markSent(data.id),
+  'outreach-replied':({data})=>markReplied(data.id),
+  'outreach-close':({data})=>closeDraft(data.id),
+  'outreach-followup':({data})=>createFollowUpFromDraft(data.id),
+  'outreach-view':({data})=>viewDraft(data.id,data.objective,data.label,data.signal),
 });
 delegate($('#drawer'),{'check-footer':()=>checkEmailFooter()},'input','on-input');
-delegate($('#drawer'),{'save-notes':({id})=>saveLeadNotes(id),'save-next':({id})=>saveLeadNextAction(id)},'focusout','on-focusout');
+delegate($('#drawer'),{'save-notes':({id})=>saveLeadNotes(id),'save-next':({id})=>saveLeadNextAction(id),
+  'outreach-custom':({id,el})=>setCustomLabel(id,el.value),
+  'outreach-save':({data})=>saveDraftEdits(data.id),
+}, 'focusout','on-focusout');
 delegate($('#drawer'),{'save-next':({id})=>saveLeadNextAction(id),'pick-package':({id})=>pickLeadPackage(id),'save-value':({id})=>saveLeadValue(id),
   'task-reschedule':({id,el})=>{const[y,m,d]=el.value.split('-').map(Number);rescheduleTask(id,new Date(y,m-1,d,9,0,0,0));if($('#drawer').classList.contains('open'))openLead(curDrawerLeadId);},
   'monitor-frequency':({id,el})=>saveMonitorSettings(id,{frequency:el.value}),
   'monitor-threshold':({id,el})=>saveMonitorSettings(id,{minSignificance:el.value}),
+  'outreach-objective':({id,el})=>pickObjective(id,el.value),
+  'outreach-signal':({id,el})=>pickSignal(id,el.value),
 }, 'change','on-change');
 delegate($('#confirmModal'),{'close-confirm':()=>closeConfirm(),'do-confirm':()=>doConfirm()});

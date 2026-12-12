@@ -4,11 +4,12 @@
 // to what it was, the view re-renders) and dbError() says why — the screen never keeps showing
 // something the database refused. No realtime multi-tab sync: this is a single-owner tool.
 import {sb,dbError,apiFetch} from './sb.js';
-import {LEADS,REPS,EVENTS,HISTORY,TASKS,LEAD_MONITORS,LEAD_SIGNALS,addedProspects,state,stageOf,SETTINGS} from './state.js';
+import {LEADS,REPS,EVENTS,HISTORY,TASKS,LEAD_MONITORS,LEAD_SIGNALS,OUTREACH_DRAFTS,addedProspects,state,stageOf,SETTINGS} from './state.js';
 import {leadById,prospectById,detectGaps,gapSummary,demandSignal,scoreFor,applyOpportunity,money} from './helpers.js';
 import {addHistory,dbHistoryToClient,dropHistoryFor,removeHistoryRow} from './history.js';
 import {dbTaskToClient} from './tasks.js';
 import {dbMonitorToClient,dbSignalToClient} from './monitoring.js';
+import {dbOutreachDraftToClient} from './outreachDrafts.js';
 import {updateBadges,render} from './router.js';
 import {closeDrawer,openLead} from './drawer.js';
 import {renderCRM} from './crm.js';
@@ -68,7 +69,7 @@ export function clientEventToDb(e){
 }
 export async function loadAllData(retrying){
   try{
-    const[repsRes,leadsRes,eventsRes,historyRes,tasksRes,monitorsRes,signalsRes]=await Promise.all([
+    const[repsRes,leadsRes,eventsRes,historyRes,tasksRes,monitorsRes,signalsRes,draftsRes]=await Promise.all([
       sb.from('reps').select('*').order('created_at'),
       sb.from('leads').select('*').order('created_at'),
       sb.from('events').select('*').order('starts_at'),
@@ -76,6 +77,7 @@ export async function loadAllData(retrying){
       sb.from('tasks').select('*').order('due_at'),
       sb.from('lead_monitors').select('*'),
       sb.from('lead_signals').select('*').order('detected_at',{ascending:false}),
+      sb.from('outreach_drafts').select('*').order('updated_at',{ascending:false}),
     ]);
     if(repsRes.error)throw repsRes.error;
     if(leadsRes.error)throw leadsRes.error;
@@ -84,6 +86,7 @@ export async function loadAllData(retrying){
     if(tasksRes.error)throw tasksRes.error;
     if(monitorsRes.error)throw monitorsRes.error;
     if(signalsRes.error)throw signalsRes.error;
+    if(draftsRes.error)throw draftsRes.error;
     REPS.length=0;REPS.push(...repsRes.data);
     LEADS.length=0;LEADS.push(...leadsRes.data.map(dbLeadToClient));
     EVENTS.length=0;EVENTS.push(...eventsRes.data.map(dbEventToClient));
@@ -91,6 +94,7 @@ export async function loadAllData(retrying){
     TASKS.length=0;TASKS.push(...tasksRes.data.map(dbTaskToClient));
     LEAD_MONITORS.length=0;LEAD_MONITORS.push(...monitorsRes.data.map(dbMonitorToClient));
     LEAD_SIGNALS.length=0;LEAD_SIGNALS.push(...signalsRes.data.map(dbSignalToClient));
+    OUTREACH_DRAFTS.length=0;OUTREACH_DRAFTS.push(...draftsRes.data.map(dbOutreachDraftToClient));
     addedProspects.clear();
     LEADS.forEach(l=>{if(l.sourceId)addedProspects.add(l.sourceId);});
   }catch(err){
@@ -199,19 +203,20 @@ export function deleteLead(id){
   // if this lead came from a Lead Finder search, free its source id so it can resurface
   if(lead.sourceId)addedProspects.delete(lead.sourceId);
   LEADS.splice(i,1);
-  const goneEvents=[],goneHistory=[],goneTasks=[],goneMonitors=[],goneSignals=[];
+  const goneEvents=[],goneHistory=[],goneTasks=[],goneMonitors=[],goneSignals=[],goneDrafts=[];
   for(let j=EVENTS.length-1;j>=0;j--){if(EVENTS[j].leadId===id)goneEvents.push(...EVENTS.splice(j,1));} // DB cascades the row; array doesn't auto-sync
   for(let j=HISTORY.length-1;j>=0;j--){if(HISTORY[j].leadId===id)goneHistory.push(...HISTORY.splice(j,1));} // DB cascades; array doesn't
   for(let j=TASKS.length-1;j>=0;j--){if(TASKS[j].leadId===id)goneTasks.push(...TASKS.splice(j,1));} // DB cascades; array doesn't
   for(let j=LEAD_MONITORS.length-1;j>=0;j--){if(LEAD_MONITORS[j].leadId===id)goneMonitors.push(...LEAD_MONITORS.splice(j,1));} // DB cascades; array doesn't
   for(let j=LEAD_SIGNALS.length-1;j>=0;j--){if(LEAD_SIGNALS[j].leadId===id)goneSignals.push(...LEAD_SIGNALS.splice(j,1));} // DB cascades; array doesn't
+  for(let j=OUTREACH_DRAFTS.length-1;j>=0;j--){if(OUTREACH_DRAFTS[j].leadId===id)goneDrafts.push(...OUTREACH_DRAFTS.splice(j,1));} // DB cascades; array doesn't
   closeDrawer(); updateBadges();
   render(state.view);
   sb.from('leads').delete().eq('id',id).then(({error})=>{
     if(error)rollback('Failed to delete lead',error,()=>{
       LEADS.splice(Math.min(i,LEADS.length),0,lead);
       EVENTS.push(...goneEvents); HISTORY.push(...goneHistory); TASKS.push(...goneTasks);
-      LEAD_MONITORS.push(...goneMonitors); LEAD_SIGNALS.push(...goneSignals);
+      LEAD_MONITORS.push(...goneMonitors); LEAD_SIGNALS.push(...goneSignals); OUTREACH_DRAFTS.push(...goneDrafts);
       if(lead.sourceId)addedProspects.add(lead.sourceId);
     });
   });

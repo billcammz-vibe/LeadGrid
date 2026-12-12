@@ -87,6 +87,7 @@ export const HISTORY=[]; // lead_history rows: {id,leadId,at:Date,kind,body,meta
 export const TASKS=[]; // follow-ups (the `tasks` table): {id,leadId,title,description,dueAt:Date,status,completedAt}
 export const LEAD_MONITORS=[]; // Phase 6 `lead_monitors` rows: per-lead opportunity-monitoring config/schedule
 export const LEAD_SIGNALS=[]; // Phase 6 `lead_signals` rows: detected, evidence-backed changes (new|dismissed|converted)
+export const OUTREACH_DRAFTS=[]; // Phase 7 `outreach_drafts` rows: generated/edited outreach messages and their lifecycle status
 export const POOL=[]; // prospects surfaced by search, not yet in CRM
 export const addedProspects=new Set();
 

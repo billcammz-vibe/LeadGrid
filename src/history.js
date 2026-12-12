@@ -17,6 +17,10 @@ export const HISTORY_KINDS={
   email:{label:'Email',color:'#22C55E'},
   meeting:{label:'Meeting',color:'#A855F7'},
   follow_up:{label:'Follow-up',color:'#F5A524'},
+  // Phase 7: one line per outreach-draft lifecycle transition (drafted/reviewed/sent/replied/
+  // follow-up-due/closed) — kept distinct from the older 'email_drafted' kind (the quick-angle panel
+  // in src/outreach.js), which is a separate, still-working feature.
+  outreach:{label:'Outreach',color:'#2DD4BF'},
 };
 
 // The kinds a user can log by hand from the drawer (vs. kinds the app logs automatically, like

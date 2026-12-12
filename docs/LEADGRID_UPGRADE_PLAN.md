@@ -880,4 +880,172 @@ schedule). No cron activation and no production deployment were performed as par
 
 ---
 
-*This plan is an audit-stage estimate based on static code inspection, not a committed schedule. Phases 1 through 5 (plus the 5.1 hardening pass), Phase 6, and the Phase 6.1 hardening pass above have been implemented as described. Scheduled production monitoring is not yet enabled — see Phase 6's deployment checklist. Await explicit approval before starting Phase 7.*
+## Phase 7 — Evidence-backed AI Outreach Engine (implemented)
+
+**Objective.** Turn existing lead research, ICP, opportunity scoring, monitoring and CRM data into a
+coherent outreach workflow: pick a prospect, see why it's worth contacting, generate a personalized,
+evidence-grounded draft, review/edit it, and track it through a lifecycle in the CRM — without adding
+a second AI evaluator, a new provider, or an email inbox.
+
+**1. Existing outreach architecture, and what was reused.** `api/generate-email.js` /
+`server/generateEmail.js` (the drawer's "Outreach email" panel, `src/outreach.js`) already did one
+thing well: a forced-tool-call draft (`subject`+`body`, never free-text parsed), a single gap-based
+angle, and a compliance footer (name/company/address/unsubscribe) appended in code after the model
+answers, never trusted to the model itself. That endpoint, its angle logic, and its UI panel are
+**completely unchanged** — Phase 7 does not rewrite it, because nothing about it was broken; it simply
+doesn't have an objective picker, an evidence panel, ICP/opportunity-score/monitoring-signal
+awareness, or any persistence beyond a `lead_history` line. Reused directly, unmodified: `compliance.js`
+(`cleanSender`/`withFooter`/`complianceFooter`), `suppression.js` (`assertNotSuppressed`),
+`usage.js` (`createTracker`/`trackUsage`/`tokenOf`), `schema.js` (`validate`), the
+forced-tool-call + one-retry generation shape, and (client-side) `hunter.js`'s `hunterSender()`/`icp()`,
+`tasks.js`'s `createTask()`, and `history.js`'s activity log.
+
+**2. New outreach architecture.** Two new server modules plus two new routes, mirroring the
+`server/monitoring.js` / `server/monitoringRepo.js` testing-seam split used in Phase 6:
+- `server/outreachContext.js` — pure (no Supabase, no network, no Claude) context assembly:
+  `buildOutreachContext()` turns a `leads` row + its history/tasks/signals/prior-drafts/ICP brief into
+  a `{verified[], interpretations[], unknown[], evidence[], signal, icp, priorOutreach,
+  evidenceQuality, suggestedObjectives}` bundle, tagging every fact by where it actually came from —
+  never by the model's say-so. `fetchOutreachContext()` is the thin Supabase adapter (caller's own
+  token + anon key, same `dbFor()` pattern as `server/assistant.js` — never the service-role key).
+- `server/outreachQuality.js` — deterministic quality controls: `unsupportedClaims()` (regex patterns
+  for invented prior conversations, unsupported competitor claims, manufactured urgency, invented
+  statistics — checked against the model's own output before it's ever shown), and
+  `duplicateWarnings()`/`identicalMessageWarning()` (recent-contact and near-identical-resend checks
+  against the lead's own prior **sent** outreach). No second AI call anywhere in this file.
+- `server/outreachDraft.js` — the one Claude call (`generateOutreachDraft()`), structurally identical
+  to `generateEmail.js`'s forced-tool-call + one-retry shape, except the retry can also be triggered by
+  `unsupportedClaims()` finding a forbidden phrase (the model is told exactly which rule it broke and
+  asked to rewrite, not discarded silently).
+- `api/outreach-context.js` (no AI call, cheap, generously rate-limited) and `api/outreach-draft.js`
+  (one Claude call, rate-limited the same as `generate-email`) — both `requireAuth` → `rateLimit`,
+  the draft route additionally running the same `assertNotSuppressed()` check `generate-email` already
+  runs, before any paid call.
+- `src/outreachDrafts.js` — the drawer's new "Outreach" section: an objective picker, an optional
+  "ground this in a detected signal" row, the evidence panel, the active draft's editor + lifecycle
+  buttons, and a compact list of the lead's other outreach. Persistence (insert/update of the
+  `outreach_drafts` row itself) is a plain browser→Supabase write under RLS — the same
+  optimistic-write-then-persist shape `src/tasks.js`/`src/monitoring.js` already use, since saving,
+  editing or closing a draft touches no secret and costs nothing.
+
+**3. Evidence collection and use.** Every fact offered to the model is tagged in code, before the
+model ever sees it: `verified` (a fetched site-audit result, a saved review flagged as a complaint, a
+Client Hunter lead's own Teardown-confirmed proof URLs — parsed back out of the exact note block
+`addHunterLead()` already writes into `leads.notes`, since there is no separate structured proof
+column on `leads`, by design — a detected monitoring signal, LeadGrid's own opportunity score) versus
+`interpretation` (the user's own freeform CRM note or next-action — real, but never independently
+checked by LeadGrid) versus an explicit `unknown` list (no confirmed problem found yet, no monitoring
+enabled, no opportunity score computed). The system prompt (`buildSystemPrompt` in
+`server/outreachDraft.js`) hands the model ONLY this tagged list, forbids asserting an `[UNKNOWN]`
+item as true, forbids quoting a review verbatim or naming a reviewer (same rule `generateEmail.js`
+already enforces), and forbids claiming to have personally inspected anything beyond what a
+`[VERIFIED]` item actually says LeadGrid checked. A deterministic `evidenceQuality` score (0–100,
+built from complaint count, Hunter proof count, a site audit, an attached signal — never the model's
+self-rating) adds an explicit "write cautiously" instruction when evidence is thin, satisfying the
+brief's "produce a cautious message... when evidence is weak" without an AI evaluator.
+
+**4. ICP and opportunity-score influence.** The context builder reads the user's saved ICP (`offer`,
+`idealClient`, `problems`, `industries`, `customerType` — the same `hunter_settings.brief` the
+Universal ICP already writes) and includes it in the prompt so whichever objective is picked gets
+framed in terms of the user's own offer, never a guessed-at one ("do not assume every user sells web
+design services"). `suggestedObjectives()` (deterministic keyword matching against the ICP's own text,
+same substring technique as `excludedByICP()`) only **reorders** the objective picker — every
+objective stays selectable regardless, so nothing is ever hidden, only steered. The lead's unified
+opportunity score and breakdown explanation (Phase 2, untouched) are included as a verified fact when
+present; `server/opportunityScore.js` is never called or modified by this phase, matching Phase 6's
+own rule.
+
+**5. Monitoring-to-outreach connection.** A "Draft outreach" button on an undismissed signal row
+(`src/monitoring.js`'s `signalRow`, shown in both the drawer and the Dashboard card) jumps to that
+lead's drawer with the objective pre-set to `monitoring_signal` and that exact signal attached —
+never generating or sending anything on its own. When attached, the signal's summary/evidence/
+source URL become the lead-in verified fact and the system prompt's objective line names the
+detected change directly ("their site went down" / "their site is back online" / "a booking link
+appeared" / "their content changed") rather than a generic angle. The user still explicitly clicks
+Generate; nothing fires automatically from a signal landing in `lead_signals`.
+
+**6. Database changes and RLS.** One new, additive migration,
+`supabase/migrations/20261214000000_outreach_drafts.sql`: `outreach_drafts` — a lead-child table, RLS
+scoped through the parent lead's `owner_id` exactly like `tasks`/`lead_monitors`/`lead_signals`
+(`outreach_drafts_select_own`/`_insert_own`/`_update_own`/`_delete_own`), with `objective`/`status`
+check constraints, a `sent_at`/`replied_at`/`closed_at` consistency check (a row can never claim
+`sent`/`replied`/`follow_up_due` without an actual `sent_at`, and `draft`/`reviewed` can never carry
+one), and — the one DB-enforced correctness guarantee beyond RLS — a **partial unique index** on
+`(lead_id, objective, coalesce(objective_label,''))` where `status <> 'closed'`, so a lead can only
+ever have one *active* draft per objective (a custom objective is distinguished by its own label).
+`signal_id` references `lead_signals` `on delete set null` (the draft survives if the signal is
+later cleaned up some other way). `npm run schema` regenerated `supabase/schema.sql` (16 migrations).
+
+**7. Lifecycle and UI.** `draft → reviewed → sent (manually) → replied (manually) → follow_up_due →
+closed`, all explicit user actions (no automatic transition): Mark reviewed, Mark sent manually, Mark
+replied, Create follow-up (calls `tasks.js`'s existing `createTask()` and flips the draft to
+`follow_up_due` in the same action — no parallel task system), Close. Every transition, and the
+initial draft, writes one `lead_history` row (`addHistory(...,'outreach',...)` — a new history kind,
+`src/history.js`, kept distinct from the older `email_drafted` kind the quick panel still uses). The
+drawer gained one new section ("Outreach") following the exact visual language (`.dsec`, `.emsubj`,
+`.embody`, `.btn ghost`, `.compwarn`, `.enrichnote`, `.histrow`) every other section already uses — no
+new CSS, no new screens, no redesign of anything else in the drawer or Dashboard.
+
+**8. AI model and cost controls.** One Claude call per draft generation (plus one free retry only if
+`unsupportedClaims()` finds a problem) — never two calls for one draft. `OUTREACH_MODEL` env override
+falls back through the same chain `EMAIL_MODEL`/`CLAUDE_MODEL` already use (`server/config.js`,
+unmodified). Usage is tracked through the existing `createTracker`/`api_usage` mechanism, identical to
+`generate-email`. The context-building route (`/api/outreach-context`) makes no Claude call at all, so
+reviewing evidence or switching objectives repeatedly costs nothing. No new AI provider, no separate
+billing path.
+
+**9. Suppression and compliance safeguards.** `api/outreach-draft.js` runs the exact same
+`assertNotSuppressed()` check `generate-email` runs, before any paid call, using the lead's own
+email/website from the freshly-built context (never a client-supplied value). The generated body
+still gets the same compliance footer (`withFooter`/`complianceFooter`) appended in code, so sender
+identification, mailing address and an unsubscribe line are never left to the model. AI-generated text
+is never treated as verified evidence — it is the thing the evidence grounds, not a source of it — and
+every evidence item keeps its own `sourceUrl` (or `null`) separate from the generated prose, down to
+the stored `outreach_drafts.evidence` jsonb snapshot. This supports the mechanics only, same caveat
+`compliance.js`'s own header already states: no legal-compliance claim is made beyond what the code
+actually does — see `docs/COMPLIANCE.md`.
+
+**10. Files changed.**
+`supabase/migrations/20261214000000_outreach_drafts.sql`, `supabase/schema.sql` (regenerated),
+`server/outreachContext.js`, `server/outreachQuality.js`, `server/outreachDraft.js`,
+`server/outreachContextRoute.js` (shared request-parsing/caller-scoped-client plumbing for the two
+routes below), `api/outreach-context.js`, `api/outreach-draft.js`, `vercel.json` (added
+`api/outreach-draft.js`'s `maxDuration`), `src/outreachDrafts.js`, `src/state.js` (added
+`OUTREACH_DRAFTS`), `src/data.js` (load + delete-cascade wiring), `src/history.js` (added the
+`outreach` kind), `src/drawer.js` (new "Outreach" section + action wiring), `src/monitoring.js` /
+`src/dashboard.js` (the signal row's new "Draft outreach" action), `tests/outreachContext.test.js`,
+`tests/outreachQuality.test.js`, `tests/outreachDraft.test.js`,
+`tests/outreach-drafts-migration.test.js`, `CLAUDE.md`, `docs/LEADGRID_UPGRADE_PLAN.md`.
+
+**11. Tests and results.** 58 new tests across four files (all server-side fakes/mocks/in-memory
+Postgres — no network call, no real Claude call, no live Supabase): evidence tagging and provenance
+(verified vs. interpretation vs. unknown), Hunter-note parsing, monitoring-signal attachment,
+`evidenceQuality` scoring, ICP-aware objective suggestion, the generation retry-on-forbidden-claim
+loop, a refusal path, variant/regeneration text, system-prompt framing (signal-led vs. objective-led,
+the thin-evidence caution line), schema constraints (status/sent-consistency checks, the
+one-active-draft-per-objective unique index, custom-objective-label disambiguation), owner-scoped RLS
+(cross-owner SELECT/UPDATE/DELETE rejection, lead-ownership on insert, cascade delete, `signal_id`
+`set null` on signal deletion). `npm test`: **1042/1042 passing** (up from 984 before this phase).
+
+**12. Build/lint/schema-check results.** `npm run lint`: clean (no inline handlers, no unused/undefined
+bindings). `npm run schema:check`: up to date, 16 migrations. `npm run build`: succeeds (402 modules).
+
+**13. Remaining limitations and deployment requirements.** No new environment variable, no new
+dependency, no new AI provider — `OUTREACH_MODEL` is an optional override with the same fallback chain
+every other model config already has. The one new migration must be applied before this phase's tables
+exist in a given environment (same as every other phase's migration). Known, accepted limitations:
+(a) `unsupportedClaims()` is a fixed, necessarily incomplete regex list — it catches the specific
+fabrication styles named in the brief, not every conceivable one; (b) `suggestedObjectives()` is a
+keyword match against the ICP's own free text, not a semantic understanding of the user's business —
+a user whose offer text doesn't happen to contain a matching keyword simply sees the fixed default
+order, never a wrong objective removed or forced; (c) this phase was verified with the full automated
+test suite and a jsdom harness (`tests/ui.test.js`, unchanged scope) plus manual code review; it was
+**not** exercised against a running dev server in an actual browser (no browser-driving tool is
+available in this environment) — the drawer's new "Outreach" section should be spot-checked in the
+real app (objective picker, evidence panel, generate/edit/lifecycle buttons, the signal→outreach jump)
+before relying on it in production. No production deployment or cron activation was performed or is
+needed for this phase (it adds no scheduled job). Phase 8 has not been started.
+
+---
+
+*This plan is an audit-stage estimate based on static code inspection, not a committed schedule. Phases 1 through 5 (plus the 5.1 hardening pass), Phase 6 (plus the 6.1 hardening pass), and Phase 7 above have been implemented as described. Scheduled production monitoring (Phase 6) is still not enabled — see Phase 6's deployment checklist. Await explicit approval before starting Phase 8.*

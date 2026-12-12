@@ -12,6 +12,7 @@ import {openLead} from './drawer.js';
 import {hasICP,icpSummary,icpReviewed,icpPromptDismissed,dismissICPPrompt} from './hunter.js';
 import {startOnboarding} from './onboarding.js';
 import {signalsCardHtml,newSignals,dismissSignal,convertSignalToTask} from './monitoring.js';
+import {draftFromSignal} from './outreachDrafts.js';
 
 const STALE_DAYS=14; // "no recent activity" — see attentionHtml()
 // When this lead last had anything happen (history, or when it was added if it never has) — used
@@ -108,4 +109,4 @@ export function renderDash(){
 
 delegate($('#v-dashboard'),{'go':({id})=>go(id),'open-lead':({id})=>openLead(id),'go-onboarding':()=>startOnboarding(),
   'dismiss-icp-prompt':()=>{dismissICPPrompt();renderDash();},
-  'signal-dismiss':({id})=>dismissSignal(id),'signal-convert':({id})=>convertSignalToTask(id)});
+  'signal-dismiss':({id})=>dismissSignal(id),'signal-convert':({id})=>convertSignalToTask(id),'signal-outreach':({id})=>draftFromSignal(id)});

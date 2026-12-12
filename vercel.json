@@ -3,6 +3,7 @@
     "api/site-audit.js": { "maxDuration": 60 },
     "api/hunt.js": { "maxDuration": 60 },
     "api/generate-email.js": { "maxDuration": 30 },
+    "api/outreach-draft.js": { "maxDuration": 30 },
     "api/assistant.js": { "maxDuration": 60 },
     "api/places-search.js": { "maxDuration": 30 },
     "api/monitor-run.js": { "maxDuration": 60 }
