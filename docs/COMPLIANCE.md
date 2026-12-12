@@ -16,8 +16,10 @@ send it yourself. You are the sender and you are responsible for every message.
    and emails are written as"): your name and business name, your mailing address, your website if you
    gave one, and an unsubscribe line (`Write to you@… and you will be removed from my list.`, or
    `Unsubscribe here: <link>`). Nothing is hard-coded: change the settings and the footer changes.
-   - Applies to the **CRM email drafts** (`server/generateEmail.js`) and the **Client Hunter first
-     messages** (`server/hunter.js`, draft stage).
+   - Applies to the **CRM email drafts** (`server/generateEmail.js`), the **Client Hunter first
+     messages** (`server/hunter.js`, draft stage), and the **evidence-backed Outreach Engine**
+     (`server/outreachDraft.js`, Phase 7) — all three append the same footer, built the same way,
+     after the model answers.
    - The footer is built **in code and appended after the model writes**, so a model cannot omit,
      reword or replace it. The model is told not to write its own address or unsubscribe line.
 2. **It refuses to draft without the ingredients.** If your name, business name, mailing address or
@@ -37,8 +39,11 @@ send it yourself. You are the sender and you are responsible for every message.
    edit to an existing entry.
    - **Enforced when drafting.** The lead drawer will not draft, and its Open in Gmail / Default mail / Copy
      buttons refuse, for a lead whose email is listed or whose email domain or **website domain** is listed.
-     `/api/generate-email` checks the list itself, on the server, with your own login, **before any paid call**,
-     and the Client Hunter draft stage leaves out any lead whose contact email or website is listed (it says so).
+     `/api/generate-email` and `/api/outreach-draft` (Phase 7) both check the list themselves, on the server,
+     with your own login, **before any paid call**, and the Client Hunter draft stage leaves out any lead
+     whose contact email or website is listed (it says so). Attaching a monitoring signal to an outreach draft
+     does not change which address is checked or skip the check — the recipient is always resolved from the
+     lead's own saved contact details, never from the signal.
    - **It fails closed.** If the list can't be read (migration not applied, network error, timeout) the server
      refuses to draft (503) instead of risking an email to someone who opted out.
 7. **A consent log** (per lead, in the drawer; all of it on the Compliance page). Each record says which basis

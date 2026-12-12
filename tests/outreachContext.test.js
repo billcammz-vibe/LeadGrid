@@ -110,6 +110,37 @@ describe('buildOutreachContext — evidence tagging', () => {
   });
 });
 
+describe('buildOutreachContext — evidence classification (Phase 7.1)', () => {
+  it('tags the opportunity score as an internal assessment, never as a verified fact', () => {
+    const ctx = buildOutreachContext({
+      lead: lead({ opportunity_score: 72, opportunity_breakdown: { category: 'strong', explanation: 'good fit' } }),
+      objective: 'website_redesign',
+    });
+    expect(ctx.assessments.some((v) => v.label === 'LeadGrid internal opportunity assessment')).toBe(true);
+    expect(ctx.verified.some((v) => /opportunity/i.test(v.label))).toBe(false);
+    expect(ctx.evidence.find((v) => v.label === 'LeadGrid internal opportunity assessment').kind).toBe('assessment');
+  });
+
+  it('never classifies an assessment item as verified in the combined evidence list', () => {
+    const ctx = buildOutreachContext({ lead: lead({ opportunity_score: 50, opportunity_breakdown: {} }), objective: 'website_redesign' });
+    const kinds = new Set(ctx.evidence.map((v) => v.kind));
+    expect(kinds.has('assessment')).toBe(true);
+    const scoreItem = ctx.evidence.find((v) => /internal opportunity assessment/i.test(v.label));
+    expect(scoreItem.kind).not.toBe('verified');
+  });
+
+  it('a lead with no opportunity score yet has no assessment items and an explicit unknown', () => {
+    const ctx = buildOutreachContext({ lead: lead(), objective: 'website_redesign' });
+    expect(ctx.assessments).toEqual([]);
+    expect(ctx.unknown.some((u) => /no unified opportunity score/i.test(u))).toBe(true);
+  });
+
+  it('an opportunity score alone does not count as a confirmed problem signal', () => {
+    const ctx = buildOutreachContext({ lead: lead({ opportunity_score: 90, opportunity_breakdown: { category: 'strong' } }), objective: 'website_redesign' });
+    expect(ctx.unknown.some((u) => /no independently confirmed/i.test(u))).toBe(true);
+  });
+});
+
 describe('buildOutreachContext — evidenceQuality', () => {
   it('is low for a lead with nothing but a name/website', () => {
     const ctx = buildOutreachContext({ lead: lead(), objective: 'website_redesign' });

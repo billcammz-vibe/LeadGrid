@@ -596,6 +596,88 @@ describe('Phase 5.1: legacy-ICP review prompt', () => {
   });
 });
 
+/* ---- Phase 7.1: Outreach Engine evidence classification, lifecycle guard, duplicate protection ---- */
+describe('Phase 7.1: Outreach Engine', () => {
+  const pickScored = () => S.LEADS.find((l) => l.score != null) || S.LEADS[0];
+
+  it('generates a draft via the demo backend and tags the opportunity score as an internal assessment, never verified', async () => {
+    const OD = await import('../src/outreachDrafts.js');
+    const { openLead } = await import('../src/drawer.js');
+    const l = pickScored();
+    openLead(l.id);
+    await OD.generateDraft(l.id);
+    const draft = OD.draftsForLead(l.id)[0];
+    expect(draft).toBeTruthy();
+    expect(draft.status).toBe('draft');
+    expect(draft.evidence.some((e) => e.kind === 'assessment')).toBe(true);
+    expect(draft.evidence.filter((e) => e.kind === 'verified').some((e) => /opportunity/i.test(e.label))).toBe(false);
+    expect(draft.body).not.toMatch(/opportunity score|\d{1,3}\s*\/\s*100/i);
+  });
+
+  it('rejects an out-of-order lifecycle transition and leaves the draft unchanged', async () => {
+    const OD = await import('../src/outreachDrafts.js');
+    const l = pickScored();
+    const draft = OD.draftsForLead(l.id)[0];
+    expect(draft.status).toBe('draft');
+    OD.markSent(draft.id); // draft -> sent directly is not an allowed transition
+    expect(draft.status).toBe('draft');
+    expect(draft.sentAt).toBeNull();
+    expect($('#dbtoast').textContent).toMatch(/Can't move this outreach draft/);
+  });
+
+  it('a repeated identical lifecycle action is a silent no-op (no duplicate history row)', async () => {
+    const OD = await import('../src/outreachDrafts.js');
+    const l = pickScored();
+    const draft = OD.draftsForLead(l.id)[0];
+    const histBefore = S.HISTORY.length;
+    OD.markReviewed(draft.id);
+    await settle();
+    expect(draft.status).toBe('reviewed');
+    const histAfterFirst = S.HISTORY.length;
+    expect(histAfterFirst).toBeGreaterThan(histBefore);
+    OD.markReviewed(draft.id); // already reviewed — must not fire a second write/history row
+    await settle();
+    expect(S.HISTORY.length).toBe(histAfterFirst);
+  });
+
+  it('walks the valid lifecycle through to follow_up_due and guards against a duplicate follow-up task', async () => {
+    const OD = await import('../src/outreachDrafts.js');
+    const l = pickScored();
+    const draft = OD.draftsForLead(l.id)[0];
+    expect(draft.status).toBe('reviewed');
+    OD.markSent(draft.id); await settle();
+    expect(draft.status).toBe('sent'); expect(draft.sentAt).toBeTruthy();
+    OD.markReplied(draft.id); await settle();
+    expect(draft.status).toBe('replied');
+    const tasksBefore = S.TASKS.length;
+    OD.createFollowUpFromDraft(draft.id); await settle();
+    expect(draft.status).toBe('follow_up_due');
+    expect(S.TASKS.length).toBe(tasksBefore + 1);
+    OD.createFollowUpFromDraft(draft.id); await settle(); // already follow_up_due — must not create a second task
+    expect(S.TASKS.length).toBe(tasksBefore + 1);
+  });
+
+  it('a closed draft can never leave closed', async () => {
+    const OD = await import('../src/outreachDrafts.js');
+    const l = pickScored();
+    const draft = OD.draftsForLead(l.id)[0];
+    OD.closeDraft(draft.id); await settle();
+    expect(draft.status).toBe('closed');
+    OD.markReviewed(draft.id);
+    expect(draft.status).toBe('closed');
+  });
+
+  it('the evidence panel shows the internal assessment in its own group, separate from verified facts', async () => {
+    const OD = await import('../src/outreachDrafts.js');
+    const { openLead } = await import('../src/drawer.js');
+    const l = pickScored();
+    openLead(l.id);
+    OD.checkEvidence(l.id);
+    await until(() => /internal assessment/i.test($('#drawerbody').textContent));
+    expect($('#drawerbody').textContent).toMatch(/internal assessment/i);
+  });
+});
+
 describe('Phase 5.1: Finder/Hunter exclusion consistency', () => {
   it('Finder and Hunter normalize exclusion keywords the same way (lowercase, trimmed) and agree on a plain case', async () => {
     const F = await import('../src/finder.js');

@@ -98,7 +98,11 @@ function reviewNote(r) {
 // server/opportunityScore.js's header comment).
 function buildOutreachContext({ lead, history = [], tasks = [], signals = [], priorDrafts = [], brief = {}, objective, objectiveLabelText, signalId } = {}) {
   if (!lead || !lead.id) return { error: 'No lead given' };
-  const verified = [], interpretations = [], unknown = [];
+  // Four buckets, never three: `verified` (externally-observed/fetched facts about the business
+  // itself), `assessments` (LeadGrid's OWN internal scoring/opinion of the lead — real, but about
+  // LeadGrid's judgement, not about the business — never to be handed to the model as if an outside
+  // party said it), `interpretations` (the user's own freeform note — real but unchecked), `unknown`.
+  const verified = [], assessments = [], interpretations = [], unknown = [];
   const push = (list, label, detail, sourceUrl) => list.push({ label: clip(label, 80), detail: clip(detail, 400), sourceUrl: sourceUrl ? clip(sourceUrl, 300) : null });
 
   push(verified, 'Business', `${lead.name}${lead.cat ? ' — ' + lead.cat : ''}${lead.city ? ' (' + lead.city + (lead.province ? ', ' + lead.province : '') + ')' : ''}`);
@@ -131,9 +135,14 @@ function buildOutreachContext({ lead, history = [], tasks = [], signals = [], pr
     push(interpretations, 'CRM note', lead.notes);
   }
 
+  // An opportunity score is LeadGrid's OWN internal judgement of this lead, computed from the
+  // evidence above — never an externally verified fact about the business, and never to be shown to
+  // the model as though an outside party assessed it. Keeping it out of `verified` is the whole fix
+  // for Phase 7.1 item 1: nothing here is allowed to let a model turn LeadGrid's internal number into
+  // a claim about the prospect.
   if (lead.opportunity_score != null) {
     const ob = lead.opportunity_breakdown || {};
-    push(verified, 'LeadGrid opportunity score', `${lead.opportunity_score}/100 (${ob.category || 'unscored'})${ob.explanation ? ' — ' + ob.explanation : ''}`);
+    push(assessments, 'LeadGrid internal opportunity assessment', `${lead.opportunity_score}/100 (${ob.category || 'unscored'})${ob.explanation ? ' — ' + ob.explanation : ''} — this is LeadGrid's own internal scoring of this lead, not something verified about the business or known to the prospect`);
   } else {
     unknown.push('No unified opportunity score computed yet for this lead.');
   }
@@ -191,8 +200,12 @@ function buildOutreachContext({ lead, history = [], tasks = [], signals = [], pr
     // and to build the recipient line, the same way generateEmail's caller already does with `to`.
     contact: { email: lead.email || null, web: lead.web || null },
     objective, objectiveLabel: objectiveLabel(objective, objectiveLabelText),
-    verified, interpretations, unknown,
-    evidence: [...verified.map((v) => ({ ...v, kind: 'verified' })), ...interpretations.map((v) => ({ ...v, kind: 'interpretation' }))],
+    verified, assessments, interpretations, unknown,
+    evidence: [
+      ...verified.map((v) => ({ ...v, kind: 'verified' })),
+      ...assessments.map((v) => ({ ...v, kind: 'assessment' })),
+      ...interpretations.map((v) => ({ ...v, kind: 'interpretation' })),
+    ],
     signal: signal ? { id: signal.id, category: signal.category, summary: signal.summary, evidence: signal.evidence, sourceUrl: signal.source_url } : null,
     priorOutreach, icp, evidenceQuality,
     suggestedObjectives: suggestedObjectives(icp),

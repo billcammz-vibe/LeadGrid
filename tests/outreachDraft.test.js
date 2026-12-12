@@ -116,4 +116,33 @@ describe('buildSystemPrompt', () => {
     const prompt = buildSystemPrompt(context, sender);
     expect(prompt).toMatch(/\[UNKNOWN\] must never be asserted as true/);
   });
+
+  // Phase 7.1 item 1: the opportunity score must be framed as LeadGrid's own internal judgement,
+  // never as a fact about the business, and the model must be told not to mention it to the prospect.
+  it('frames the opportunity score as an internal assessment, not a verified fact', () => {
+    const context = buildOutreachContext({
+      lead: lead({ opportunity_score: 80, opportunity_breakdown: { category: 'strong' } }),
+      objective: 'website_redesign',
+    });
+    const prompt = buildSystemPrompt(context, sender);
+    expect(prompt).toMatch(/\[ASSESSMENT.*LeadGrid's own internal scoring/);
+    expect(prompt).toMatch(/Never mention a score or "opportunity" number to the recipient/);
+    expect(prompt).not.toMatch(/\[VERIFIED\] LeadGrid internal opportunity assessment/);
+  });
+});
+
+describe('generateOutreachDraft — assessment leak guard', () => {
+  it('retries when the model leaks the internal opportunity score into the draft', async () => {
+    const context = buildOutreachContext({
+      lead: lead({ opportunity_score: 85, opportunity_breakdown: { category: 'strong' } }),
+      objective: 'website_redesign',
+    });
+    script.push(toolUse({ subject: 'x', body: 'Your opportunity score is 85/100, so I wanted to reach out.\n\nBest,\nAlex Rivera' }, 'tu1'));
+    script.push(toolUse({ subject: 'x', body: 'I noticed your site could use an update.\n\nBest,\nAlex Rivera' }, 'tu2'));
+    const draft = await generateOutreachDraft({ context, sender });
+    expect(sent).toHaveLength(2);
+    expect(draft.body).not.toMatch(/opportunity score/i);
+    const retryMsg = sent[1].messages.find((m) => m.role === 'user' && Array.isArray(m.content) && m.content[0].type === 'tool_result');
+    expect(retryMsg.content[0].content).toMatch(/internal LeadGrid score/i);
+  });
 });

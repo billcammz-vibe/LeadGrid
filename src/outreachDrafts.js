@@ -45,6 +45,10 @@ function defaultObjective(){
   return PICKABLE.find(k=>OBJECTIVE_KEYWORDS[k].some(kw=>text.includes(kw)))||PICKABLE[0];
 }
 const STATUS_LABEL={draft:'Draft',reviewed:'Reviewed',sent:'Sent',replied:'Replied',follow_up_due:'Follow-up due',closed:'Closed'};
+// Mirrors the DB trigger in supabase/migrations/20261215000000_outreach_drafts_lifecycle_guard.sql —
+// kept here too so an invalid click shows a clear message immediately instead of a raw DB error
+// round-tripping back. 'closed' is terminal on both sides: no entry reopens a closed draft.
+const ALLOWED_TRANSITIONS={draft:['reviewed','closed'],reviewed:['draft','sent','closed'],sent:['replied','follow_up_due','closed'],replied:['follow_up_due','closed'],follow_up_due:['closed'],closed:[]};
 
 export function dbOutreachDraftToClient(r){
   return{id:r.id,leadId:r.lead_id,signalId:r.signal_id,objective:r.objective,objectiveLabel:r.objective_label||'',
@@ -125,14 +129,24 @@ export function draftFromSignal(signalId){
 }
 
 /* ---------------------------------------------------------------- generate / save */
+// Phase 7.1 item 3: a generation in flight for this exact lead+objective+label is tracked so a
+// double-click (or a slow network response) can never fire a second paid request — the server-side
+// unique index is still the authority against two DIFFERENT clients/tabs racing, but this stops the
+// much more common single-user double-submit before it ever reaches the network.
+const inFlightGenerations=new Set();
+const generationKey=(leadId,objective,label)=>leadId+'::'+objective+'::'+(label||'');
+export function isGenerating(leadId,objective,label){return inFlightGenerations.has(generationKey(leadId,objective,label));}
+
 export async function generateDraft(leadId){
   const l=leadById(leadId); if(!l)return;
   const sup=suppressionForLead(l);
   if(sup){dbError(`${sup.address} is on your suppression list — not drafting outreach to this lead.`);return;}
+  const key=generationKey(leadId,selObjective,selObjectiveLabel);
+  if(inFlightGenerations.has(key))return; // already drafting this exact objective — ignore the repeat click
+  inFlightGenerations.add(key);
   const existing=activeDraftFor(leadId,selObjective,selObjectiveLabel);
   variant=existing&&existing.subject?variant+1:0;
-  const box=()=>document.querySelector('#od-status');
-  if(box())box().textContent='Drafting…';
+  rerender();
   try{
     const sentHashes=OUTREACH_DRAFTS.filter(d=>d.leadId===leadId&&d.messageHash).map(d=>d.messageHash);
     const res=await apiFetch('/api/outreach-draft',{method:'POST',headers:{'Content-Type':'application/json'},
@@ -142,6 +156,9 @@ export async function generateDraft(leadId){
     await upsertDraft(leadId,{subject:data.subject,body:data.body,model:data.model,evidence:data.evidence||[],messageHash:data.messageHash||null,warnings:data.warnings||[]});
   }catch(err){
     dbError('Failed to draft outreach — '+err.message);
+    rerender();
+  }finally{
+    inFlightGenerations.delete(key);
     rerender();
   }
 }
@@ -153,8 +170,11 @@ export async function generateDraft(leadId){
 async function upsertDraft(leadId,{subject,body,model,evidence,messageHash:hash,warnings}){
   const existing=activeDraftFor(leadId,selObjective,selObjectiveLabel);
   if(existing){
+    // `existing` is always non-closed here (activeDraftFor() excludes 'closed' by definition — the
+    // DB trigger makes 'closed' terminal, see Phase 7.1's lifecycle_guard migration), so regenerating
+    // never changes status: it only replaces content in place.
     const before={...existing};
-    Object.assign(existing,{subject,body,model,evidence,messageHash:hash,status:existing.status==='closed'?'draft':existing.status});
+    Object.assign(existing,{subject,body,model,evidence,messageHash:hash});
     rerender();
     const{error}=await sb.from('outreach_drafts').update(clientOutreachDraftToDb(existing)).eq('id',existing.id);
     if(error){Object.assign(existing,before);rollback('Failed to save the regenerated draft',error);return;}
@@ -168,6 +188,15 @@ async function upsertDraft(leadId,{subject,body,model,evidence,messageHash:hash,
     if(error){
       const i=OUTREACH_DRAFTS.indexOf(temp);if(i>=0)OUTREACH_DRAFTS.splice(i,1);
       removeHistoryRow(hist);
+      // Phase 7.1 item 3: a concurrent request (another tab, a double-submit that slipped past the
+      // in-flight guard) can win the race and insert first — the partial unique index then rejects
+      // this one (Postgres code 23505). Rather than show a raw DB error, fetch the row that won and
+      // adopt it, so the user ends up looking at the one active draft either way.
+      if(error.code==='23505'){
+        const{data:rows}=await sb.from('outreach_drafts').select('*').eq('lead_id',leadId).eq('objective',selObjective).neq('status','closed');
+        const won=(rows||[]).find(r=>(r.objective_label||'')===(selObjectiveLabel||''));
+        if(won){OUTREACH_DRAFTS.push(dbOutreachDraftToClient(won));dbError('A draft for this objective was just created elsewhere — showing that one instead.');rerender();return;}
+      }
       rollback('Failed to save the draft',error);
       return;
     }
@@ -191,14 +220,28 @@ export async function saveDraftEdits(id){
 }
 
 /* ---------------------------------------------------------------- lifecycle */
+// Phase 7.1 item 2/3: validated here (mirrors the DB trigger — see ALLOWED_TRANSITIONS above) so an
+// invalid or already-applied click shows a clear, specific message instead of a raw DB rejection, and
+// so a double-click (the draft already at the target status) is a silent no-op rather than a second
+// history row ("prevent duplicate history events").
 function setStatus(id,patch,label){
   const d=OUTREACH_DRAFTS.find(x=>x.id===id); if(!d)return;
+  if(patch.status){
+    if(d.status===patch.status)return; // already there — most likely a double-click; nothing to do
+    if(!(ALLOWED_TRANSITIONS[d.status]||[]).includes(patch.status)){
+      dbError(`Can't move this outreach draft from "${STATUS_LABEL[d.status]||d.status}" to "${STATUS_LABEL[patch.status]||patch.status}".`);
+      return;
+    }
+  }
   const before={...d};
   Object.assign(d,patch);
   const hist=addHistory(d.leadId,'outreach',label+' — "'+d.subject+'"',{});
   rerender();
   sb.from('outreach_drafts').update(clientOutreachDraftToDb(d)).eq('id',id).then(({error})=>{
-    if(error){Object.assign(d,before);removeHistoryRow(hist);rollback('Failed to update this outreach draft',error);}
+    if(error){
+      Object.assign(d,before);removeHistoryRow(hist);
+      rollback('Failed to update this outreach draft',error.code==='22023'?{message:'that status change is not allowed'}:error);
+    }
   });
 }
 export const markReviewed=id=>setStatus(id,{status:'reviewed'},'Marked reviewed');
@@ -206,9 +249,11 @@ export const markSent=id=>setStatus(id,{status:'sent',sentAt:new Date()},'Marked
 export const markReplied=id=>setStatus(id,{status:'replied',repliedAt:new Date()},'Marked replied');
 export const closeDraft=id=>setStatus(id,{status:'closed',closedAt:new Date()},'Closed');
 // Creates a real Follow-up (src/tasks.js's existing machinery — no parallel task system) and flips
-// the draft to 'follow_up_due' at the same time.
+// the draft to 'follow_up_due' at the same time. Phase 7.1 item 3: guarded so a double-click (or the
+// button firing twice before the re-render disables it) can never create two follow-up tasks from the
+// same draft — once the draft is already 'follow_up_due', this is a no-op.
 export function createFollowUpFromDraft(id){
-  const d=OUTREACH_DRAFTS.find(x=>x.id===id); if(!d)return;
+  const d=OUTREACH_DRAFTS.find(x=>x.id===id); if(!d||d.status==='follow_up_due')return;
   createTask({leadId:d.leadId,title:'Follow up — '+d.subject,description:'Outreach sent '+(d.sentAt?d.sentAt.toLocaleDateString():''),dueAt:new Date(Date.now()+3*86400000)});
   setStatus(id,{status:'follow_up_due'},'Follow-up scheduled from outreach');
 }
@@ -227,13 +272,14 @@ function contextPanelHtml(){
   return `${warn}
     <div style="font-size:11px;color:var(--dim);margin:6px 0">Evidence confidence ${esc(ctx.evidenceQuality)}/100${ctx.evidenceQuality<30?' — thin evidence; the draft will read cautiously rather than assert a diagnosis.':''}</div>
     ${evidenceGroup(ctx.verified,'Verified')}
+    ${evidenceGroup(ctx.assessments,'LeadGrid’s internal assessment — not an external fact')}
     ${evidenceGroup(ctx.interpretations,'Your own notes — not independently verified')}
     ${ctx.unknown&&ctx.unknown.length?`<div style="font-size:11px;color:var(--dim);margin-top:6px">${ctx.unknown.map(esc).join(' ')}</div>`:''}`;
 }
-function lifecycleButtonsHtml(d){
-  const btn=(action,label)=>`<button class="btn ghost" style="padding:5px 10px;font-size:12px" data-action="${action}" data-id="${escAttr(d.id)}">${esc(label)}</button>`;
-  if(d.status==='draft')return btn('outreach-review','Mark reviewed')+btn('outreach-generate-active','Regenerate')+btn('outreach-close','Discard');
-  if(d.status==='reviewed')return btn('outreach-sent','Mark sent manually')+btn('outreach-generate-active','Regenerate');
+function lifecycleButtonsHtml(d,busy){
+  const btn=(action,label,disabled)=>`<button class="btn ghost" style="padding:5px 10px;font-size:12px" data-action="${action}" data-id="${escAttr(d.id)}"${disabled?' disabled':''}>${esc(label)}</button>`;
+  if(d.status==='draft')return btn('outreach-review','Mark reviewed')+btn('outreach-generate-active',busy?'Drafting…':'Regenerate',busy)+btn('outreach-close','Discard');
+  if(d.status==='reviewed')return btn('outreach-sent','Mark sent manually')+btn('outreach-generate-active',busy?'Drafting…':'Regenerate',busy);
   if(d.status==='sent')return btn('outreach-replied','Mark replied')+btn('outreach-followup','Create follow-up')+btn('outreach-close','Close');
   if(d.status==='replied')return btn('outreach-followup','Create follow-up')+btn('outreach-close','Close');
   if(d.status==='follow_up_due')return btn('outreach-close','Close');
@@ -241,10 +287,11 @@ function lifecycleButtonsHtml(d){
 }
 function editorHtml(leadId,d){
   if(!d)return `<div style="color:var(--dim);font-size:12.5px;margin-top:10px">No draft yet for this objective.</div>`;
-  return `<input id="od-subj" class="emsubj" style="margin-top:10px" value="${escAttr(d.subject)}" data-on-focusout="outreach-save" data-id="${escAttr(d.id)}">
-    <textarea id="od-body" class="embody" rows="13" data-on-focusout="outreach-save" data-id="${escAttr(d.id)}">${esc(d.body)}</textarea>
+  const busy=isGenerating(d.leadId,d.objective,d.objectiveLabel);
+  return `<input id="od-subj" class="emsubj" style="margin-top:10px" aria-label="Outreach subject" value="${escAttr(d.subject)}" data-on-focusout="outreach-save" data-id="${escAttr(d.id)}">
+    <textarea id="od-body" class="embody" rows="13" aria-label="Outreach message body" data-on-focusout="outreach-save" data-id="${escAttr(d.id)}">${esc(d.body)}</textarea>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;align-items:center">
-      ${lifecycleButtonsHtml(d)}
+      ${lifecycleButtonsHtml(d,busy)}
       <span id="od-status" style="font-size:11px;color:var(--dim)">${d.model?esc(d.model)+' · ':''}status: ${esc(STATUS_LABEL[d.status]||d.status)}</span>
     </div>`;
 }
@@ -282,13 +329,14 @@ export function outreachSectionHtml(l){
         <option value="">— none —</option>
         ${openSignals.map(s=>`<option value="${escAttr(s.id)}"${selSignalId===s.id?' selected':''}>${esc(s.summary)}</option>`).join('')}
       </select></div>`:'';
-  const customRow=selObjective==='custom'?`<input class="emsubj" style="margin-top:8px" placeholder="Describe the objective (e.g. “partnership on their new location”)" value="${escAttr(selObjectiveLabel)}" data-on-focusout="outreach-custom" data-id="${escAttr(l.id)}">`:'';
+  const customRow=selObjective==='custom'?`<input class="emsubj" style="margin-top:8px" aria-label="Custom objective description" placeholder="Describe the objective (e.g. “partnership on their new location”)" value="${escAttr(selObjectiveLabel)}" data-on-focusout="outreach-custom" data-id="${escAttr(l.id)}">`:'';
+  const busy=isGenerating(l.id,selObjective,selObjectiveLabel);
   return `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-      <select class="emsubj" style="width:auto;margin:0;min-width:200px" data-on-change="outreach-objective" data-id="${escAttr(l.id)}">
+      <select class="emsubj" style="width:auto;margin:0;min-width:200px" aria-label="Outreach objective" data-on-change="outreach-objective" data-id="${escAttr(l.id)}">
         ${objOptions}${selObjective==='monitoring_signal'?`<option value="monitoring_signal" selected>${esc(OBJECTIVES.monitoring_signal)}</option>`:''}<option value="custom"${selObjective==='custom'?' selected':''}>${esc(OBJECTIVES.custom)}</option>
       </select>
       <button class="btn ghost" style="padding:7px 12px;font-size:12.5px" data-action="outreach-check" data-id="${escAttr(l.id)}">Check evidence</button>
-      <button class="btn" style="padding:7px 12px;font-size:12.5px" data-action="outreach-generate" data-id="${escAttr(l.id)}">${ic('spark','#fff',13)} Generate draft</button>
+      <button class="btn" style="padding:7px 12px;font-size:12.5px" data-action="outreach-generate" data-id="${escAttr(l.id)}"${busy?' disabled':''}>${ic('spark','#fff',13)} ${busy?'Drafting…':'Generate draft'}</button>
     </div>
     ${signalRow}${customRow}
     <div style="margin-top:8px">${contextPanelHtml()}</div>

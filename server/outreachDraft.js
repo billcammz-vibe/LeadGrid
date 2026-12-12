@@ -38,6 +38,7 @@ const clip = (v, n) => String(v == null ? '' : v).trim().slice(0, n);
 function evidenceLines(context) {
   const lines = [];
   for (const v of context.verified) lines.push(`- [VERIFIED] ${v.label}: ${v.detail}`);
+  for (const v of context.assessments || []) lines.push(`- [ASSESSMENT — LeadGrid's own internal scoring, NOT a fact about the business or known to the prospect] ${v.label}: ${v.detail}`);
   for (const v of context.interpretations) lines.push(`- [interpretation — the user's own note, not independently checked] ${v.label}: ${v.detail}`);
   for (const u of context.unknown) lines.push(`- [UNKNOWN] ${u}`);
   return lines.join('\n');
@@ -63,6 +64,7 @@ function buildSystemPrompt(context, sender) {
     '- Name the business and, where known, its category/city naturally within the first two sentences.',
     '- Use ONLY the facts listed under EVIDENCE below. Never invent a statistic, a result, a customer name, a competitor claim, or a previous conversation that is not listed there.',
     '- A fact marked [UNKNOWN] must never be asserted as true — if it matters, ask about it instead of claiming it.',
+    '- A fact marked [ASSESSMENT] is LeadGrid\'s own internal score/opinion of this lead, not something true about the business or known to the prospect. Never mention a score or "opportunity" number to the recipient, never say or imply an outside party rated or assessed them, and never present it as a fact about their business — you may privately use it only to judge how confidently to write, nothing more.',
     '- An [interpretation] item is the user\'s own note, not something LeadGrid independently verified — you may reference it, but do not present it with more certainty than a [VERIFIED] item.',
     '- Never quote a saved review verbatim and never name a reviewer — paraphrase a review signal in your own words if you use one.',
     '- Never claim to have personally visited, called, or spoken with the business unless a [VERIFIED] item actually says LeadGrid checked something (e.g. a site check) — for those, "noticed" or "checked" is fine; for anything else, do not claim direct inspection.',

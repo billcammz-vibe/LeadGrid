@@ -13,6 +13,11 @@ const PATTERNS = [
   { re: /\bonly\s+\d+\s+(spots?|slots?|seats?|openings?)\s+left\b/i, msg: 'creates misleading urgency with an invented scarcity figure' },
   { re: /\blimited[\s-]time\s+(offer|only|deal)\b/i, msg: 'creates misleading urgency' },
   { re: /\b\d+(\.\d+)?%\s+(more|increase|boost|growth|higher|faster)\b/i, msg: 'cites a statistic that was not given as evidence' },
+  // Phase 7.1 item 1: an internal LeadGrid score/opinion must never leak into prospect-facing text —
+  // this is the deterministic backstop for the [ASSESSMENT] prompt rule in outreachDraft.js.
+  { re: /\b(opportunity|lead)\s+score\b|\b\d{1,3}\s*\/\s*100\b/i, msg: 'reveals an internal LeadGrid score to the recipient' },
+  // Phase 7.1 item 4: the model must never claim a legal-compliance guarantee — see docs/COMPLIANCE.md.
+  { re: /\b(100%|fully|legally)\s+compliant\b|\bcomplies?\s+with\s+(can-?spam|casl|gdpr)\b/i, msg: 'claims a legal-compliance guarantee that is not something to assert' },
 ];
 
 // Every match, as plain strings — fed back to the model as a tool-result validation error (same

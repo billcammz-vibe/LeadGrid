@@ -122,6 +122,60 @@ describe('outreach_drafts RLS: scoped through the parent lead\'s owner', () => {
   });
 });
 
+describe('outreach_drafts: lifecycle transitions are validated server-side (Phase 7.1)', () => {
+  it('allows the normal draft -> reviewed -> sent -> replied -> follow_up_due -> closed path', async () => {
+    await as(A);
+    const { rows: [d] } = await q(`insert into outreach_drafts (lead_id, objective) values ('od-lead-a', 'lifecycle-happy') returning id`);
+    await q(`update outreach_drafts set status = 'reviewed' where id = $1`, [d.id]);
+    await q(`update outreach_drafts set status = 'sent', sent_at = now() where id = $1`, [d.id]);
+    await q(`update outreach_drafts set status = 'replied', replied_at = now() where id = $1`, [d.id]);
+    await q(`update outreach_drafts set status = 'follow_up_due' where id = $1`, [d.id]);
+    const row = (await q(`update outreach_drafts set status = 'closed', closed_at = now() where id = $1 returning status`, [d.id])).rows[0];
+    expect(row.status).toBe('closed');
+  });
+
+  it('rejects skipping straight from draft to sent', async () => {
+    await as(A);
+    const { rows: [d] } = await q(`insert into outreach_drafts (lead_id, objective) values ('od-lead-a', 'lifecycle-skip') returning id`);
+    await expect(q(`update outreach_drafts set status = 'sent', sent_at = now() where id = $1`, [d.id])).rejects.toThrow();
+  });
+
+  it('a closed row can never leave closed (no silent reopening)', async () => {
+    await as(A);
+    const { rows: [d] } = await q(`insert into outreach_drafts (lead_id, objective, status, closed_at) values ('od-lead-a', 'lifecycle-closed', 'closed', now()) returning id`);
+    await expect(q(`update outreach_drafts set status = 'draft', closed_at = null where id = $1`, [d.id])).rejects.toThrow();
+    await expect(q(`update outreach_drafts set status = 'reviewed' where id = $1`, [d.id])).rejects.toThrow();
+  });
+
+  it('rejects an invalid out-of-order transition (reviewed straight to follow_up_due)', async () => {
+    await as(A);
+    const { rows: [d] } = await q(`insert into outreach_drafts (lead_id, objective, status) values ('od-lead-a', 'lifecycle-reviewed', 'reviewed') returning id`);
+    await expect(q(`update outreach_drafts set status = 'follow_up_due' where id = $1`, [d.id])).rejects.toThrow();
+  });
+
+  it('allows reviewed to revert to draft (a legitimate correction)', async () => {
+    await as(A);
+    const { rows: [d] } = await q(`insert into outreach_drafts (lead_id, objective, status) values ('od-lead-a', 'lifecycle-revert', 'reviewed') returning id`);
+    const row = (await q(`update outreach_drafts set status = 'draft' where id = $1 returning status`, [d.id])).rows[0];
+    expect(row.status).toBe('draft');
+  });
+
+  it('a lifecycle timestamp cannot be changed once recorded (no backdating or clearing)', async () => {
+    await as(A);
+    const { rows: [d] } = await q(`insert into outreach_drafts (lead_id, objective, status, sent_at) values ('od-lead-a', 'lifecycle-ts', 'sent', now()) returning id, sent_at`);
+    await expect(q(`update outreach_drafts set sent_at = $2 where id = $1`, [d.id, new Date(Date.now() - 86400000).toISOString()])).rejects.toThrow();
+    await expect(q(`update outreach_drafts set status = 'reviewed', sent_at = null where id = $1`, [d.id])).rejects.toThrow();
+  });
+
+  it('a no-op update that leaves status unchanged is unaffected by the transition guard', async () => {
+    await as(A);
+    const { rows: [d] } = await q(`insert into outreach_drafts (lead_id, objective) values ('od-lead-a', 'lifecycle-noop') returning id`);
+    const row = (await q(`update outreach_drafts set subject = 'Edited subject' where id = $1 returning status, subject`, [d.id])).rows[0];
+    expect(row.status).toBe('draft');
+    expect(row.subject).toBe('Edited subject');
+  });
+});
+
 describe('outreach_drafts.signal_id', () => {
   it('survives the referenced signal being deleted (set null, not cascaded)', async () => {
     await as(A);

@@ -23,6 +23,16 @@ describe('unsupportedClaims', () => {
   it('does not flag an ordinary, evidence-grounded email', () => {
     expect(unsupportedClaims('I noticed your site does not have a booking link. Would a free mockup help?')).toEqual([]);
   });
+  // Phase 7.1 item 1: an internal LeadGrid score must never leak into prospect-facing text.
+  it('flags a leaked internal opportunity/lead score', () => {
+    expect(unsupportedClaims('Your opportunity score is 82/100, so I wanted to reach out.').length).toBeGreaterThan(0);
+    expect(unsupportedClaims('We rated you 70/100 on our scale.').length).toBeGreaterThan(0);
+  });
+  // Phase 7.1 item 4: the model must never assert a legal-compliance guarantee.
+  it('flags a fabricated legal-compliance guarantee', () => {
+    expect(unsupportedClaims('This message is fully compliant with CASL.').length).toBeGreaterThan(0);
+    expect(unsupportedClaims('We are 100% compliant with every email law.').length).toBeGreaterThan(0);
+  });
 });
 
 describe('duplicateWarnings', () => {

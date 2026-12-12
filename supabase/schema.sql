@@ -2,7 +2,7 @@
 -- GENERATED FILE — DO NOT EDIT BY HAND.
 -- This is a snapshot of the database as it looks after every file in supabase/migrations/ has run
 -- (the migrations are the single source of truth). Regenerate it with:   npm run schema
--- It was built from: 20261214000000_outreach_drafts.sql
+-- It was built from: 20261215000000_outreach_drafts_lifecycle_guard.sql
 --
 -- Fresh project, no CLI:  paste this whole file into the Supabase SQL editor and run it ONCE.
 -- Fresh project, CLI:     don't use this file — run `supabase db push` (it applies the migrations).
@@ -29,6 +29,50 @@ begin
     end if;
   end if;
   return NEW;
+end;
+$$;
+
+--
+-- Name: outreach_drafts_validate_transition(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.outreach_drafts_validate_transition() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+begin
+  if new.status is distinct from old.status then
+    if not (
+      case old.status
+        when 'draft' then new.status in ('reviewed', 'closed')
+        when 'reviewed' then new.status in ('draft', 'sent', 'closed')
+        when 'sent' then new.status in ('replied', 'follow_up_due', 'closed')
+        when 'replied' then new.status in ('follow_up_due', 'closed')
+        when 'follow_up_due' then new.status in ('closed')
+        -- 'closed' is terminal: a lead that wants another try gets a fresh row for that objective
+        -- (the active-objective unique index already lets that happen, since it excludes closed rows).
+        when 'closed' then false
+        else false
+      end
+    ) then
+      raise exception 'invalid outreach_drafts status transition: % -> %', old.status, new.status
+        using errcode = '22023';
+    end if;
+  end if;
+
+  -- Once a lifecycle timestamp is recorded it is immutable — it can only ever go from null to a
+  -- value, never be edited or cleared afterwards. This is what "timestamps correspond to actual
+  -- transitions" means at the data level: a sent_at can't be backdated or wiped after the fact.
+  if old.sent_at is not null and new.sent_at is distinct from old.sent_at then
+    raise exception 'outreach_drafts.sent_at cannot be changed once recorded' using errcode = '22023';
+  end if;
+  if old.replied_at is not null and new.replied_at is distinct from old.replied_at then
+    raise exception 'outreach_drafts.replied_at cannot be changed once recorded' using errcode = '22023';
+  end if;
+  if old.closed_at is not null and new.closed_at is distinct from old.closed_at then
+    raise exception 'outreach_drafts.closed_at cannot be changed once recorded' using errcode = '22023';
+  end if;
+
+  return new;
 end;
 $$;
 
@@ -667,6 +711,12 @@ CREATE TRIGGER leads_set_updated_at BEFORE UPDATE ON public.leads FOR EACH ROW E
 --
 
 CREATE TRIGGER outreach_drafts_set_updated_at BEFORE UPDATE ON public.outreach_drafts FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+--
+-- Name: outreach_drafts outreach_drafts_validate_transition_trg; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER outreach_drafts_validate_transition_trg BEFORE UPDATE ON public.outreach_drafts FOR EACH ROW EXECUTE FUNCTION public.outreach_drafts_validate_transition();
 
 --
 -- Name: suppressions suppressions_only_lift; Type: TRIGGER; Schema: public; Owner: -

@@ -1046,6 +1046,97 @@ real app (objective picker, evidence panel, generate/edit/lifecycle buttons, the
 before relying on it in production. No production deployment or cron activation was performed or is
 needed for this phase (it adds no scheduled job). Phase 8 has not been started.
 
+## Phase 7.1 — Outreach Evidence and Lifecycle Hardening (implemented)
+
+A narrowly scoped review/correction pass over Phase 7, not new functionality.
+
+**1. Evidence classification.** `buildOutreachContext()` (`server/outreachContext.js`) now returns four
+buckets, not three: `verified` (externally observed/fetched facts about the business), **`assessments`**
+(LeadGrid's own internal scoring/opinion — currently just the opportunity score/breakdown), `interpretations`
+(the user's own note), `unknown`. The opportunity score moved out of `verified` into `assessments`, worded
+as "LeadGrid's own internal scoring of this lead, not something verified about the business." `evidence`
+(the combined list the drawer renders) now tags those items `kind: 'assessment'`, never `'verified'`.
+`server/outreachDraft.js`'s prompt adds a fourth evidence tier, `[ASSESSMENT — LeadGrid's own internal
+scoring, NOT a fact about the business or known to the prospect]`, with an explicit rule: never mention a
+score to the recipient, never imply an outside party rated them. `server/outreachQuality.js` gained a
+deterministic backstop — `unsupportedClaims()` now also flags a leaked score (`"opportunity score"`, `"lead
+score"`, or an `NN/100` pattern) in the model's own output, triggering the existing one-retry path. The other
+`verified` items were reviewed and left as-is: each already cites a specific, code-detected fact (a site-audit
+issue, a paraphrased review complaint, a Hunter-Teardown-confirmed proof URL, a monitoring signal) — no
+fabricated or under-specific evidence was found.
+
+**2. Lifecycle transition validation.** A new migration,
+`supabase/migrations/20261215000000_outreach_drafts_lifecycle_guard.sql`, adds a `BEFORE UPDATE` trigger
+(`outreach_drafts_validate_transition()`) enforcing a fixed transition table — `draft → {reviewed, closed}`,
+`reviewed → {draft, sent, closed}`, `sent → {replied, follow_up_due, closed}`, `replied → {follow_up_due,
+closed}`, `follow_up_due → {closed}`, and **`closed → {}`** (terminal: a closed draft can never reopen; a
+lead that wants another try gets a fresh row for that objective, which the existing partial unique index
+already allows since it excludes closed rows). The same trigger makes `sent_at`/`replied_at`/`closed_at`
+immutable once set — none can be backdated or cleared by a later UPDATE. This is server-side (a Postgres
+trigger, not just application code), since every outreach write is an ordinary RLS-scoped browser→Supabase
+UPDATE with no server route in front of it. `src/outreachDrafts.js`'s `setStatus()` mirrors the same
+transition table client-side (`ALLOWED_TRANSITIONS`) purely so an invalid or already-applied click shows a
+specific message immediately instead of round-tripping to a raw DB error; the UI already only ever triggered
+the allowed transitions, so this changes no normal-use behaviour. A same-status call (a double-click) is now
+a silent no-op — no duplicate `lead_history` row.
+
+**3. Duplicate-operation protection.** Three independent gaps closed, none relying on client-side button
+disabling alone: (a) a module-level `inFlightGenerations` set in `src/outreachDrafts.js` makes a second
+"Generate"/"Regenerate" click for the same lead+objective+label a no-op while one is already in flight — the
+Generate/Regenerate buttons also render disabled and read "Drafting…" while busy; (b) `upsertDraft()`'s
+insert path now handles a Postgres `23505` (the partial unique index firing, e.g. two tabs racing) by
+re-fetching the row that won and adopting it into local state instead of surfacing a raw DB error; (c)
+`createFollowUpFromDraft()` is now a no-op once the draft is already `follow_up_due`, so a double-click can
+never create two follow-up tasks from the same draft. The partial unique index itself (Phase 7) was already
+the authoritative backstop against two different clients racing to create the first draft for an objective;
+these three changes are the application-level handling the brief asked be layered on top of it.
+
+**4. Suppression and compliance audit.** Confirmed, unchanged: every outreach-generation route resolves the
+suppression check against the lead's own saved contact (never a value the client supplies), fails closed on
+a suppression-list read error, and is never affected by which (if any) monitoring signal is attached — a
+signal only supplies the message's own evidence, not the recipient address. Both outreach routes build their
+Supabase client from the caller's own token + the anon key (`server/outreachContextRoute.js`'s `dbFor()`),
+never the service-role key. The compliance footer is still appended in code after the model answers and
+cannot be overridden by model text (unchanged architecture, per the brief's "do not change ... unnecessarily"
+instruction). Two gaps closed instead, both in `server/outreachQuality.js`: the score-leak pattern above, and
+a new pattern catching a fabricated legal-compliance guarantee ("100% compliant", "complies with CASL/GDPR/
+CAN-SPAM") — the model must never assert what COMPLIANCE.md is explicit LeadGrid itself does not guarantee.
+`docs/COMPLIANCE.md` was updated to name `server/outreachDraft.js`/`/api/outreach-draft` alongside the two
+routes it already documented, and to state explicitly that a monitoring signal never changes which address
+is checked.
+
+**5. UI and usability review.** The drawer's Outreach section and the original quick-email panel were
+reviewed side by side — they render in separate, clearly labelled sections and touch no shared DOM state.
+Fixes applied: the objective `<select>`, the custom-objective `<input>`, the subject `<input>` and the body
+`<textarea>` gained `aria-label`s (previously relying only on visible, non-`<label>` text); the
+Generate/Regenerate buttons now show a disabled, "Drafting…" busy state instead of silently accepting a
+second click; the evidence panel now renders the new assessments group in its own labelled section, visually
+distinct from verified facts. The public demo deployment's `/api/outreach-context` and `/api/outreach-draft`
+routes were found to be completely unhandled (falling through to a generic 404, "Not available in the
+demo") — an integration gap that broke the entire new Outreach section on the live demo link in CLAUDE.md.
+Fixed with a compact demo-fixture stand-in (`src/demo/client.js`'s `outreachContextFor()`), mirroring the
+same four-bucket evidence classification and the same suppression check, so the demo now exercises the real
+feature rather than erroring. No redesign was made to either panel.
+
+**6. Tests.** 21 new/extended tests, all deterministic (fakes/mocks/in-memory Postgres — no network, no real
+Claude call): evidence-classification tests confirming the opportunity score is tagged `assessment` never
+`verified` and that a score alone still leaves "no independently confirmed problem" in `unknown`
+(`tests/outreachContext.test.js`); a prompt-framing test and a full retry-on-score-leak generation test
+(`tests/outreachDraft.test.js`); two new `unsupportedClaims()` pattern tests for the score-leak and
+compliance-guarantee phrasings (`tests/outreachQuality.test.js`); seven new PGlite migration tests covering
+the full valid lifecycle path, an out-of-order rejection, the closed-is-terminal guarantee, an explicitly
+disallowed step, a legitimate `reviewed → draft` correction, timestamp immutability, and a same-status no-op
+(`tests/outreach-drafts-migration.test.js`); six new jsdom tests in the existing `tests/ui.test.js` harness
+covering end-to-end draft generation with the demo backend, the invalid-transition rejection, the
+same-status no-op, the full lifecycle walk with the duplicate-follow-up guard, the closed-is-terminal
+guarantee, and the evidence panel's assessment grouping. The existing quick-email panel and its tests
+(`tests/generateEmail.test.js`, `tests/compliance.test.js`, and `tests/ui.test.js`'s own quick-email
+assertion) were not touched by this phase and remain passing, confirming no regression. `npm test`:
+**1063/1063 passing** (up from 1042).
+
+**7. Build/lint/schema-check results.** `npm run lint`: clean. `npm run schema:check`: up to date, 17
+migrations. `npm run build` and `npm run build:demo`: both succeed.
+
 ---
 
-*This plan is an audit-stage estimate based on static code inspection, not a committed schedule. Phases 1 through 5 (plus the 5.1 hardening pass), Phase 6 (plus the 6.1 hardening pass), and Phase 7 above have been implemented as described. Scheduled production monitoring (Phase 6) is still not enabled — see Phase 6's deployment checklist. Await explicit approval before starting Phase 8.*
+*This plan is an audit-stage estimate based on static code inspection, not a committed schedule. Phases 1 through 5 (plus the 5.1 hardening pass), Phase 6 (plus the 6.1 hardening pass), and Phase 7 (plus the 7.1 hardening pass) above have been implemented as described. Scheduled production monitoring (Phase 6) is still not enabled — see Phase 6's deployment checklist. Await explicit approval before starting Phase 8.*

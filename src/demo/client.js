@@ -157,6 +157,47 @@ function assistantAnswer(db, question) {
   return { text: `Here are the three leads I'd call first:\n${top.map((l) => `- **${plain(l.name)}** (score ${l.score}, ${rep(l.rep_id)}) — ${l.gap_summary}`).join('\n')}\n\nThis is the demo: answers are scripted from the sample data, not generated.`, tools: ['query_leads'] };
 }
 
+// Phase 7.1 item 5: the new drawer Outreach section called these two routes with nothing behind
+// them in the demo (they fell through to the generic 404 below), so the feature was broken on the
+// public demo deployment — an "obvious integration issue" this fix closes. A compact stand-in for
+// server/outreachContext.js's evidence tagging, not a port of it: same categories (verified/
+// assessments/interpretations/unknown), same rule that an opportunity score is an assessment, never
+// a verified fact (see CLAUDE.md's Outreach Engine section).
+function outreachContextFor(db, body) {
+  const lead = db.leads.find((l) => l.id === body.leadId);
+  if (!lead) return { error: 'No lead with that id' };
+  const verified = [], assessments = [], interpretations = [], unknown = [];
+  const push = (list, label, detail, sourceUrl) => list.push({ label, detail, sourceUrl: sourceUrl || null });
+  push(verified, 'Business', `${plain(lead.name)}${lead.cat ? ' — ' + lead.cat : ''}${lead.city ? ' (' + lead.city + ')' : ''}`);
+  if (lead.rating != null && lead.review_count != null) push(verified, 'Google rating', `${lead.rating}★ from ${lead.review_count} reviews`);
+  push(verified, 'Website', lead.website ? (lead.web || 'has a website') : 'No website linked on their Google profile', lead.web || null);
+  let found = false;
+  const audit = lead.site_audit;
+  if (audit && Array.isArray(audit.issues) && audit.issues.length) { push(verified, 'Site check found', audit.issues.join(', ')); found = true; }
+  const complaints = (lead.reviews || []).filter((r) => r.complaint).slice(0, 3);
+  complaints.forEach((r) => push(verified, 'Review signal', r.theme ? `A saved review matches the theme "${r.theme}"` : 'A saved review reports a complaint'));
+  if (complaints.length) found = true;
+  if (lead.notes) push(interpretations, 'CRM note', lead.notes);
+  if (lead.score != null) push(assessments, 'LeadGrid internal opportunity assessment', `${lead.score}/100 — this is LeadGrid's own internal scoring of this lead, not something verified about the business`);
+  else unknown.push('No unified opportunity score computed yet for this lead.');
+  let signal = null;
+  const sig = body.signalId ? (db.lead_signals || []).find((s) => s.id === body.signalId) : null;
+  if (sig) { signal = sig; push(verified, 'Detected change', sig.summary, sig.source_url || null); found = true; }
+  if (!found) unknown.push('No independently confirmed business problem or opportunity was found — personalization will be limited.');
+  const priorOutreach = (db.outreach_drafts || []).filter((d) => d.lead_id === lead.id && d.sent_at)
+    .map((d) => ({ objective: d.objective, label: d.objective_label || d.objective, status: d.status, sentAt: d.sent_at }));
+  if (!priorOutreach.length) unknown.push('No previous outreach has been sent to this lead through LeadGrid.');
+  const evidenceQuality = Math.max(0, Math.min(100, 10 + Math.min(30, complaints.length * 10) + (audit && audit.issues && audit.issues.length ? 15 : 0) + (signal ? 25 : 0)));
+  return {
+    leadId: lead.id, contact: { email: lead.email || null, web: lead.web || null },
+    objective: body.objective, objectiveLabel: body.objectiveLabel || body.objective,
+    verified, assessments, interpretations, unknown,
+    evidence: [...verified.map((v) => ({ ...v, kind: 'verified' })), ...assessments.map((v) => ({ ...v, kind: 'assessment' })), ...interpretations.map((v) => ({ ...v, kind: 'interpretation' }))],
+    signal: signal ? { id: signal.id, category: signal.category, summary: signal.summary, evidence: signal.evidence, sourceUrl: signal.source_url } : null,
+    priorOutreach, icp: {}, evidenceQuality, suggestedObjectives: [], warnings: [],
+  };
+}
+
 function emailFor(body) {
   const l = body.lead || {}, s = body.sender || {};
   const name = plain(l.name) || 'your business', v = Number(body.variant) || 0;
@@ -209,6 +250,22 @@ export function createDemoFetch(db, { delay = 450 } = {}) {
       const hit = matchSuppression({ email: body.to, web: body.lead && body.lead.web }, db.suppressions.map(dbSuppressionToClient));
       if (hit) return json({ error: `${hit.address} is on your suppression list (${(REASONS[hit.reason] || hit.reason).toLowerCase()}), so nothing was drafted.`, code: 'suppressed' }, 409);
       return json(emailFor(body));
+    }
+    if (path === '/api/outreach-context') {
+      await latency(400);
+      return json(outreachContextFor(db, body));
+    }
+    if (path === '/api/outreach-draft') {
+      await latency(900);
+      const ctx = outreachContextFor(db, body);
+      if (ctx.error) return json({ error: ctx.error }, 404);
+      const hit = matchSuppression({ email: ctx.contact.email, web: ctx.contact.web }, db.suppressions.map(dbSuppressionToClient));
+      if (hit) return json({ error: `${hit.address} is on your suppression list (${(REASONS[hit.reason] || hit.reason).toLowerCase()}), so nothing was drafted.`, code: 'suppressed' }, 409);
+      const lead = db.leads.find((l) => l.id === body.leadId);
+      const name = plain(lead.name), senderName = (body.sender && body.sender.name) || 'Alex Morgan';
+      const subject = `A quick idea for ${name}`;
+      const draftBody = `Hi there,\n\nI was looking into ${name} and noticed ${ctx.verified[2] ? ctx.verified[2].detail : 'a small gap worth a quick look'}.\n\nHappy to send over a free mockup if that would help — no obligation either way.\n\nBest,\n${senderName}\n\n${demoFooter(body.sender || {})}`;
+      return json({ subject, body: draftBody, model: 'demo', messageHash: 'demo' + hashN(subject + draftBody), evidence: ctx.evidence, warnings: [] });
     }
     if (path === '/api/assistant') {
       await latency(900);
