@@ -19,7 +19,7 @@ const plain = (s) => String(s || '').replace(/\s*\(sample\)\s*/g, '');
 
 export function seedDatabase() {
   return clone({
-    reps: F.reps, leads: F.leads, events: F.events, lead_history: F.history,
+    reps: F.reps, leads: F.leads, events: F.events, lead_history: F.history, tasks: F.tasks,
     hunter_settings: [{ id: 'default', brief: F.brief }], workspace_settings: [],
     hunts: F.hunts, api_usage: F.usage, consent_records: F.consent, suppressions: F.suppressions,
   });

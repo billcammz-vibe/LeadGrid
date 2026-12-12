@@ -84,6 +84,7 @@ export const LEADS=[];
 export const REPS=[];
 export const EVENTS=[];
 export const HISTORY=[]; // lead_history rows: {id,leadId,at:Date,kind,body,meta}
+export const TASKS=[]; // follow-ups (the `tasks` table): {id,leadId,title,description,dueAt:Date,status,completedAt}
 export const POOL=[]; // prospects surfaced by search, not yet in CRM
 export const addedProspects=new Set();
 
@@ -98,6 +99,9 @@ export let crmView='table';
 export const setCrmView=v=>{crmView=v;};
 export let crmFilter='all';
 export const setCrmFilter=v=>{crmFilter=v;};
+
+export let tasksTab='overdue'; // Follow-ups view tab: overdue | upcoming | completed
+export const setTasksTab=v=>{tasksTab=v;};
 
 export let currentUserName='there';
 export const setCurrentUserName=v=>{currentUserName=v;};

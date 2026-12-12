@@ -5,7 +5,7 @@ import {initObservability,setObservedUser} from './observe.js';
 import {$} from './helpers.js';
 import {delegate} from './actions.js';
 import {ic} from './icons.js';
-import {state,LEADS,REPS,EVENTS,setCurrentUserName} from './state.js';
+import {state,LEADS,REPS,EVENTS,TASKS,setCurrentUserName} from './state.js';
 import {sb} from './sb.js';
 import {loadAllData} from './data.js';
 import {go,render,renderRepFilter} from './router.js';
@@ -134,7 +134,7 @@ sb.auth.onAuthStateChange(async(event,session)=>{
   }else{
     setObservedUser(null);
     _appReady=false;
-    LEADS.length=0;REPS.length=0;EVENTS.length=0;
+    LEADS.length=0;REPS.length=0;EVENTS.length=0;TASKS.length=0;
     $('#loginEmail').value='';$('#loginPassword').value='';
     showLogin();
   }

@@ -1,12 +1,45 @@
 // Dashboard view: KPIs, funnel, and a recent-activity feed off the real lead_history log.
-import {$,visibleLeads,leadById,timeAgo,money,isValued,cap,esc} from './helpers.js';
-import {STAGES,PROB_STAGES,currentUserName} from './state.js';
+import {$,visibleLeads,leadById,timeAgo,money,isValued,cap,esc,escAttr} from './helpers.js';
+import {STAGES,PROB_STAGES,HISTORY,currentUserName} from './state.js';
 import {probOf} from './settings.js';
 import {recentHistory,HISTORY_KINDS} from './history.js';
+import {overdueTasks,openTaskForLead} from './tasks.js';
 import {ic} from './icons.js';
 import {spendPanelHtml,paintSpend} from './usage.js';
 import {delegate} from './actions.js';
 import {go} from './router.js';
+import {openLead} from './drawer.js';
+
+const STALE_DAYS=14; // "no recent activity" — see attentionHtml()
+// When this lead last had anything happen (history, or when it was added if it never has) — used
+// only for "needs attention" visibility, not persisted anywhere.
+function lastActivityAt(l){
+  const rows=HISTORY.filter(h=>h.leadId===l.id);
+  const latest=rows.reduce((max,h)=>h.at>max?h.at:max,l.createdAt?new Date(l.createdAt):new Date(0));
+  return latest;
+}
+// "Which prospects need attention" — overdue follow-ups, high-scoring open leads nobody has a next
+// step for, and open leads with no activity in a while. Read-only, computed from data already
+// loaded (TASKS/LEADS/HISTORY) — no extra query, same numbers the Grid Assistant's get_attention
+// tool would report server-side.
+function attentionHtml(){
+  const open=visibleLeads().filter(l=>!['won','lost'].includes(l.stage));
+  const overdue=overdueTasks().filter(t=>leadById(t.leadId));
+  const highNoAction=open.filter(l=>{
+    const s=l.opportunityScore!=null?l.opportunityScore:l.score;
+    return s!=null&&s>=70&&!l.nextAction&&!openTaskForLead(l.id);
+  });
+  const staleCutoff=Date.now()-STALE_DAYS*86400000;
+  const stale=open.filter(l=>lastActivityAt(l).getTime()<staleCutoff);
+  const row=(l,note,color)=>`<div class="fitem" tabindex="0" data-action="open-lead" data-id="${escAttr(l.id)}" style="cursor:pointer"><span class="dot" style="background:${color}"></span><div class="tx"><b>${esc(l.name)}</b> — ${note}</div></div>`;
+  const sections=[
+    overdue.length?{t:`${overdue.length} overdue follow-up${overdue.length===1?'':'s'}`,rows:overdue.slice(0,5).map(t=>row(leadById(t.leadId),esc(t.title),'#F87171'))}:null,
+    highNoAction.length?{t:`${highNoAction.length} high-scoring lead${highNoAction.length===1?'':'s'} with no next step`,rows:highNoAction.slice(0,5).map(l=>row(l,'opportunity score '+(l.opportunityScore!=null?l.opportunityScore:l.score),'#F5A524'))}:null,
+    stale.length?{t:`${stale.length} open lead${stale.length===1?'':'s'} with no activity in ${STALE_DAYS}+ days`,rows:stale.slice(0,5).map(l=>row(l,'last activity '+timeAgo(lastActivityAt(l)),'#7C8AA0'))}:null,
+  ].filter(Boolean);
+  if(!sections.length)return '<div style="color:var(--dim);font-size:13px">Nothing needs attention right now.</div>';
+  return sections.map(s=>`<div style="margin-bottom:14px"><div style="font-size:12px;font-weight:600;color:var(--muted);margin-bottom:6px">${esc(s.t)}</div><div class="feed">${s.rows.join('')}</div></div>`).join('');
+}
 
 export function renderDash(){
   const ls=visibleLeads();
@@ -49,8 +82,9 @@ export function renderDash(){
         <div class="feed">${feed.length?feed.map(f=>`<div class="fitem"><span class="dot" style="background:${f.c}"></span><div class="tx">${f.t}<div><time>${f.ago}</time></div></div></div>`).join(''):'<div style="color:var(--dim);font-size:13px">No activity yet.</div>'}</div>
       </div>
     </div>
+    <div class="card" style="margin-top:16px"><h3>Needs attention</h3>${attentionHtml()}</div>
     ${spendPanelHtml()}`;
   paintSpend();
 }
 
-delegate($('#v-dashboard'),{'go':({id})=>go(id)});
+delegate($('#v-dashboard'),{'go':({id})=>go(id),'open-lead':({id})=>openLead(id)});

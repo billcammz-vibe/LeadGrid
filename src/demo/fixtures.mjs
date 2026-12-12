@@ -69,6 +69,13 @@ export const history = [
   { id: 'h-7', lead_id: 'lead-6', at: iso(3), kind: 'stage', body: 'Stage changed to Contacted', meta: {} },
 ];
 
+export const tasks = [
+  { id: 'task-1', owner_id: 'demo-user', lead_id: 'lead-1', title: 'Send the booking-page mock-up', description: 'Promised in the last reply — 2-minute Loom + a static mock.', due_at: inDays(-2, 10), status: 'open', completed_at: null, created_at: iso(5) },
+  { id: 'task-2', owner_id: 'demo-user', lead_id: 'lead-2', title: 'Follow up on the proposal', description: '', due_at: inDays(1, 14), status: 'open', completed_at: null, created_at: iso(3) },
+  { id: 'task-3', owner_id: 'demo-user', lead_id: 'lead-6', title: 'Check in after the demo', description: 'They wanted a week to think it over.', due_at: inDays(2, 11), status: 'open', completed_at: null, created_at: iso(2) },
+  { id: 'task-4', owner_id: 'demo-user', lead_id: 'lead-5', title: 'Kickoff call', description: 'Deal signed — schedule the first build call.', due_at: iso(6), status: 'done', completed_at: iso(5), created_at: iso(8) },
+];
+
 export const brief = {
   offer: 'Online booking pages and a fast mobile site for local clinics',
   price: '$2,000 – $6,000',

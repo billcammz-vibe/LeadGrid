@@ -262,4 +262,103 @@ weights was changed.
 
 ---
 
-*This plan is an audit-stage estimate based on static code inspection, not a committed schedule. Phases 1, 2 and 3 have been implemented as described above. Await explicit approval before starting Phase 4.*
+## Phase 4 — CRM, Follow-ups and Sales Pipeline Improvements (implemented)
+
+**Audit findings (why a new table, not reuse):** `events` rows are fixed-time calendar meetings
+with no status concept — right for "a meeting at 3pm," wrong for "something to do by Friday."
+`leads.next_action`/`next_action_at` is a single freeform text field plus one date per lead, with
+no status, no description, and no way to have more than one outstanding item or to mark one done
+vs. cancelled vs. rescheduled. Neither fits "create a follow-up with a title, description, due
+date+time, that can be completed, rescheduled, or cancelled, with an overdue/upcoming/completed
+view." A new, additive `tasks` table is therefore the minimal correct answer — not a duplicate
+system, since `events` and `next_action` keep their existing jobs unchanged; `lead_history`
+(`src/history.js`) was reused as-is for the activity timeline rather than replaced.
+
+**Existing functionality reused:** `lead_history`'s append-only log and its `HISTORY_KINDS`/
+`historyFor()`/`addHistory()` machinery (only extended with `call`/`email`/`meeting`/`follow_up`
+kinds and a `LOGGABLE_KINDS` list for the drawer's manual-log control); the optimistic-write-then-
+persist-then-rollback pattern from `src/data.js`; the "via parent lead's owner" RLS policy shape
+already used by `events`/`lead_history`; the existing CRM table and Kanban views (left structurally
+unchanged, one column added); the existing calendar (`src/calendar.js`, untouched); the assistant's
+existing tool-call loop and RLS-scoped `db` parameter in `server/assistant.js` (extended with new
+tools, not replaced).
+
+**New CRM functionality:**
+- A `tasks` table = **follow-ups**: create (title, description, due date + optional time), mark
+  done, cancel, reschedule — all with optimistic UI and rollback-on-failure, mirroring
+  `src/data.js`'s established pattern.
+- A new **Follow-ups** sidebar view (`src/tasks.js`'s `renderTasks()`) with Overdue/Upcoming/
+  Completed tabs and a sidebar badge showing the overdue count.
+- The lead **drawer** gained a Follow-ups section (per-lead task list with Done/reschedule/Cancel
+  controls) and a small activity-logging control (kind + text + "Log" button) above the existing
+  history list, so call/email/meeting/note entries can be recorded without leaving the drawer.
+- The **CRM table** gained a "Follow-up" column showing each lead's one open task's due date, in
+  red/bold when overdue.
+- The **dashboard** gained a "Needs attention" card: overdue follow-ups, high-opportunity-score
+  leads with no next action (no open task *and* no legacy `next_action` text) and *not* already
+  being tracked, and stale open leads with no activity in 14 days — each entry links straight to
+  the lead.
+- The **assistant** (`server/assistant.js`) now reads `opportunity_score` alongside the legacy
+  `score` throughout (`query_leads` gained `min/max_opportunity_score` and an `opportunity_score`
+  sort option; `get_pipeline_summary` reports `average_opportunity_score` and how many leads have
+  one; `get_lead_detail` returns the lead's open tasks and opportunity breakdown) and gained two
+  new read-only tools: `get_follow_ups` (status/overdue/due-window/lead filters) and `get_attention`
+  (overdue follow-ups, high-score-no-next-action, stale leads, recently-moved-stage leads — the six
+  question categories the brief asked for are all answerable from these two tools plus the
+  existing `query_leads`).
+
+**Database changes:** one additive migration, `supabase/migrations/20261212000000_tasks.sql` — new
+`tasks` table (`owner_id`, `lead_id` FK `on delete cascade`, `title`, `description`, `due_at`,
+`status` ∈ `open/done/cancelled`, `completed_at`), a check constraint tying `completed_at` to
+`status`, a `set_updated_at` trigger (reusing the function `events`/`leads` already use), and two
+indexes (`(owner_id,status,due_at)` for date/status queries, `(lead_id)` for per-lead lookups). No
+existing table, column, or constraint was altered or removed. `npm run schema`/`schema:check` both
+pass with no drift.
+
+**RLS/security:** `tasks` follows the exact "via parent lead's owner" pattern already established
+for `events`/`lead_history` — select/insert/update/delete all require
+`exists(select 1 from leads l where l.id = tasks.lead_id and l.owner_id = auth.uid())`, with
+insert/update additionally checking `owner_id = auth.uid()` in the `WITH CHECK` clause. Verified
+with 10 new PGlite tests (`tests/tasks-migration.test.js`) simulating two separate users: cross-
+owner select/update/delete are all blocked, and deleting a lead cascades its tasks away. The
+assistant's two new tools take the same caller-token-scoped `db` parameter every existing runner
+uses — no new unrestricted access was introduced.
+
+**Files modified/added:** `supabase/migrations/20261212000000_tasks.sql` (new),
+`tests/tasks-migration.test.js` (new, 10 tests), `src/tasks.js` (new — data + UI module),
+`tests/assistant.test.js` (new, 16 tests), `src/state.js`, `src/history.js`, `index.html`,
+`src/router.js`, `src/data.js`, `src/main.js`, `src/drawer.js`, `src/crm.js`, `src/dashboard.js`,
+`styles.css`, `src/demo/fixtures.mjs`, `src/demo/client.js`, `server/assistant.js`,
+`tests/ui.test.js` (12 new DOM tests for the Follow-ups view and the drawer's new section).
+
+**Tests added and results:** 10 migration/RLS tests + 16 assistant-runner tests + 12 DOM tests =
+38 new tests. Full suite: `npm test` → **849/849 passing** (up from 821 pre-Phase-4), no existing
+test weakened. The DOM tests caught one real pre-existing bug in the new code before it shipped:
+`openNewTaskFromView()` set the lead-picker visible and then called `openTaskModal()`, which
+unconditionally hides that picker — so the "New follow-up" button's lead dropdown never actually
+appeared. Fixed by reordering the two calls in `src/tasks.js`.
+
+**Build/lint results:** `npm run lint` clean (no inline handlers), `npm run schema:check` clean (no
+drift), `npm run build` succeeds (399 modules). All four required checks (`test`, `lint`,
+`schema:check`, `build`) pass together.
+
+**Remaining limitations:**
+- No recurring follow-ups (not requested; the brief said "no recurring tasks unless trivial" and a
+  recurrence model is not trivial).
+- "Stale" (14 days) and the attention dashboard's score threshold (70) are hardcoded constants, not
+  yet user-configurable — same category of reasoned-but-unfitted default as Phase 2's opportunity-
+  score weights.
+- In-app notification is passive (badge counts, dashboard card) — there is no toast/push the moment
+  a follow-up becomes overdue while the app is open; the brief scoped notifications to in-app only
+  and this satisfies that without new infrastructure.
+- A Finder-origin lead's `next_action` field and its new `tasks` list are two separate signals the
+  UI treats consistently (both count as "has a next step") but are not merged into one field — kept
+  deliberately, per the brief's "do not remove legacy fields."
+- `src/tasks.js`'s client-side task shape and `server/assistant.js`'s tool schemas are maintained by
+  hand in two places (same pattern, same risk, as `server/opportunityScore.js`/`src/opportunityScore.js`
+  and `server/researchModes.js`/`src/hunter.js`): they can drift if one side changes without the
+  other.
+
+---
+
+*This plan is an audit-stage estimate based on static code inspection, not a committed schedule. Phases 1, 2, 3 and 4 have been implemented as described above. Await explicit approval before starting Phase 5.*

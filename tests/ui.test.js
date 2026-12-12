@@ -201,3 +201,157 @@ describe('failed writes are undone, not just reported', () => {
     expect(l.stage).toBe(to);
   });
 });
+
+/* ---- Phase 4: Follow-ups (tasks) UI ---- */
+describe('Follow-ups view', () => {
+  it('switches to the Follow-ups view from the sidebar and shows tabs', async () => {
+    const { go } = await import('../src/router.js');
+    go('tasks');
+    expect($('#v-tasks').textContent).toMatch(/Follow-ups/);
+    expect($('#v-tasks [data-action="tasks-tab"][data-id="overdue"]')).not.toBeNull();
+    expect($('#v-tasks [data-action="tasks-tab"][data-id="upcoming"]')).not.toBeNull();
+    expect($('#v-tasks [data-action="tasks-tab"][data-id="completed"]')).not.toBeNull();
+  });
+
+  it('the overdue badge in the sidebar matches overdueTasks().length', async () => {
+    const T = await import('../src/tasks.js');
+    expect($('#nb-tasks').textContent).toBe(String(T.overdueTasks().length));
+  });
+
+  it('switching tabs re-renders the list for that tab', async () => {
+    const { go } = await import('../src/router.js');
+    const T = await import('../src/tasks.js');
+    go('tasks');
+    $('#v-tasks [data-action="tasks-tab"][data-id="completed"]').click();
+    expect(S.tasksTab).toBe('completed');
+    const rows = $('#v-tasks').querySelectorAll('.taskrow').length;
+    expect(rows).toBe(T.completedTasks().length);
+    $('#v-tasks [data-action="tasks-tab"][data-id="overdue"]').click();
+    expect(S.tasksTab).toBe('overdue');
+  });
+
+  it('creating a follow-up from the view modal adds it optimistically and persists', async () => {
+    const { go } = await import('../src/router.js');
+    const T = await import('../src/tasks.js');
+    go('tasks');
+    const before = S.TASKS.length;
+    $('[data-action="new-task"]').click();
+    expect($('#taskModal').classList.contains('open')).toBe(true);
+    expect($('#taskLeadPickWrap').style.display).not.toBe('none');
+    $('#taskTitle').value = 'Call about proposal';
+    $('#taskDue').value = new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10);
+    $('[data-action="save-task"]').click();
+    expect($('#taskModal').classList.contains('open')).toBe(false);
+    expect(S.TASKS.length).toBe(before + 1);
+    const t = S.TASKS[S.TASKS.length - 1];
+    expect(t.title).toBe('Call about proposal');
+    expect(t.status).toBe('open');
+    await settle();
+    expect(S.TASKS.find((x) => x.id === t.id)).toBeDefined(); // not rolled back
+    expect(S.HISTORY.some((h) => h.leadId === t.leadId && h.kind === 'follow_up')).toBe(true);
+  });
+
+  it('the modal refuses to save without a title or due date', async () => {
+    const T = await import('../src/tasks.js');
+    T.openTaskModal(pick().id);
+    const before = S.TASKS.length;
+    $('#taskTitle').value = '';
+    $('[data-action="save-task"]').click();
+    expect($('#taskModalError').style.display).toBe('block');
+    expect(S.TASKS.length).toBe(before);
+    T.closeTaskModal();
+  });
+
+  it('completing a follow-up marks it done and moves it off the open lists', async () => {
+    const T = await import('../src/tasks.js');
+    const l = pick();
+    T.createTask({ leadId: l.id, title: 'To be completed', dueAt: new Date(Date.now() + 86400000) });
+    const t = S.TASKS[S.TASKS.length - 1];
+    T.completeTask(t.id);
+    expect(t.status).toBe('done');
+    expect(T.upcomingTasks().find((x) => x.id === t.id)).toBeUndefined();
+    await settle();
+    expect(t.status).toBe('done'); // write succeeded, no rollback
+  });
+
+  it('cancelling a follow-up marks it cancelled', async () => {
+    const T = await import('../src/tasks.js');
+    const l = pick();
+    T.createTask({ leadId: l.id, title: 'To be cancelled', dueAt: new Date(Date.now() + 86400000) });
+    const t = S.TASKS[S.TASKS.length - 1];
+    T.cancelTask(t.id);
+    expect(t.status).toBe('cancelled');
+    await settle();
+    expect(t.status).toBe('cancelled');
+  });
+
+  it('rescheduling via the date input updates the due date', async () => {
+    const { go } = await import('../src/router.js');
+    const T = await import('../src/tasks.js');
+    const l = pick();
+    T.createTask({ leadId: l.id, title: 'Reschedule me', dueAt: new Date(Date.now() + 86400000) });
+    const t = S.TASKS[S.TASKS.length - 1];
+    go('tasks');
+    $('[data-action="tasks-tab"][data-id="upcoming"]').click();
+    const input = $(`[data-on-change="task-reschedule"][data-id="${t.id}"]`);
+    expect(input).not.toBeNull();
+    const newDate = new Date(Date.now() + 10 * 86400000).toISOString().slice(0, 10);
+    input.value = newDate;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(t.dueAt.toISOString().slice(0, 10)).toBe(newDate);
+    await settle();
+    expect(t.dueAt.toISOString().slice(0, 10)).toBe(newDate);
+  });
+
+  it('a failed create is rolled back with a toast', async () => {
+    const T = await import('../src/tasks.js');
+    const l = pick();
+    const before = S.TASKS.length;
+    failWrites('tasks');
+    T.createTask({ leadId: l.id, title: 'Will fail', dueAt: new Date(Date.now() + 86400000) });
+    expect(S.TASKS.length).toBe(before + 1); // optimistic first
+    await settle();
+    expect(S.TASKS.length).toBe(before);
+    expect($('#dbtoast').textContent).toMatch(/Failed to save follow-up.*undone/);
+  });
+});
+
+describe('lead drawer: Follow-ups section and activity logging', () => {
+  it('shows a lead\'s open follow-ups with Done/reschedule/Cancel controls', async () => {
+    const { openLead } = await import('../src/drawer.js');
+    const T = await import('../src/tasks.js');
+    const l = pick();
+    T.createTask({ leadId: l.id, title: 'Drawer follow-up', dueAt: new Date(Date.now() + 86400000) });
+    const t = S.TASKS[S.TASKS.length - 1];
+    openLead(l.id);
+    expect($('#drawerbody').textContent).toContain('Drawer follow-up');
+    expect($(`[data-action="task-complete"][data-id="${t.id}"]`)).not.toBeNull();
+    expect($(`[data-action="task-cancel"][data-id="${t.id}"]`)).not.toBeNull();
+  });
+
+  it('completing a follow-up from the drawer re-renders the drawer for that lead', async () => {
+    const { openLead } = await import('../src/drawer.js');
+    const T = await import('../src/tasks.js');
+    const l = pick();
+    T.createTask({ leadId: l.id, title: 'Complete from drawer', dueAt: new Date(Date.now() + 86400000) });
+    const t = S.TASKS[S.TASKS.length - 1];
+    openLead(l.id);
+    $(`[data-action="task-complete"][data-id="${t.id}"]`).click();
+    expect(t.status).toBe('done');
+    await settle();
+    expect($('#drawerbody').innerHTML.length).toBeGreaterThan(200);
+  });
+
+  it('logging a manual activity adds a history row of the chosen kind', async () => {
+    const { openLead } = await import('../src/drawer.js');
+    const l = pick();
+    const before = S.HISTORY.filter((h) => h.leadId === l.id).length;
+    openLead(l.id);
+    expect($('#log-kind')).not.toBeNull();
+    $('#log-kind').value = 'call';
+    $('#log-body').value = 'Talked about pricing';
+    $('[data-action="log-activity"]').click();
+    expect(S.HISTORY.filter((h) => h.leadId === l.id).length).toBe(before + 1);
+    expect(S.HISTORY.find((h) => h.leadId === l.id && h.kind === 'call' && h.body === 'Talked about pricing')).toBeDefined();
+  });
+});

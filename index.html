@@ -42,6 +42,7 @@
       <a data-view="finder" tabindex="0"><i data-ic="search"></i><span>Finder</span></a>
       <a data-view="hunter" tabindex="0"><i data-ic="target"></i><span>Hunter</span></a>
       <a data-view="calendar" tabindex="0"><i data-ic="cal"></i><span>Calendar</span></a>
+      <a data-view="tasks" tabindex="0"><i data-ic="clock"></i><span>Follow-ups</span><span class="badge" id="nb-tasks">0</span></a>
       <a data-view="reps" tabindex="0"><i data-ic="badge"></i><span>Reps</span></a>
       <a data-view="compliance" tabindex="0"><i data-ic="check"></i><span>Compliance</span></a>
       <a data-view="settings" tabindex="0"><i data-ic="menu"></i><span>Settings</span></a>
@@ -74,6 +75,7 @@
     <section class="view" data-view="finder" id="v-finder"></section>
     <section class="view" data-view="hunter" id="v-hunter"></section>
     <section class="view" data-view="calendar" id="v-calendar"></section>
+    <section class="view" data-view="tasks" id="v-tasks"></section>
     <section class="view" data-view="reps" id="v-reps"></section>
     <section class="view" data-view="compliance" id="v-compliance"></section>
     <section class="view" data-view="settings" id="v-settings"></section>
@@ -133,6 +135,31 @@
     <div class="confirm-acts">
       <button class="btn ghost" style="flex:1;justify-content:center" data-action="close-meeting">Cancel</button>
       <button class="btn" style="flex:1;justify-content:center" data-action="save-meeting">Save</button>
+    </div>
+  </div>
+</div>
+
+<!-- FOLLOW-UP EDITOR -->
+<div class="confirm-wrap" id="taskModal"><div class="scrim" data-action="close-task"></div>
+  <div class="confirm-box" style="text-align:left;max-width:360px">
+    <div style="font-weight:600;font-size:16px;margin-bottom:4px">New follow-up</div>
+    <div id="taskModalFor" style="color:var(--muted);font-size:12.5px;margin-bottom:16px"></div>
+    <div id="taskLeadPickWrap" style="display:none">
+      <div class="flbl">Lead</div>
+      <select id="taskLeadPick" data-on-change="task-lead-pick" style="width:100%;background:var(--ink);border:1px solid var(--line);border-radius:9px;padding:10px 12px;color:var(--text);margin-bottom:12px"></select>
+    </div>
+    <div class="flbl">Title</div>
+    <input id="taskTitle" placeholder="e.g. Call back re: mockup" style="width:100%;background:var(--ink);border:1px solid var(--line);border-radius:9px;padding:10px 12px;color:var(--text);margin-bottom:12px">
+    <div class="flbl">Description (optional)</div>
+    <textarea id="taskDesc" rows="3" style="width:100%;background:var(--ink);border:1px solid var(--line);border-radius:9px;padding:10px 12px;color:var(--text);margin-bottom:12px;resize:vertical"></textarea>
+    <div style="display:flex;gap:10px">
+      <div style="flex:1"><div class="flbl">Due date</div><input id="taskDue" type="date" style="width:100%;background:var(--ink);border:1px solid var(--line);border-radius:9px;padding:10px 12px;color:var(--text);margin-bottom:12px"></div>
+      <div style="flex:1"><div class="flbl">Time (optional)</div><input id="taskTime" type="time" style="width:100%;background:var(--ink);border:1px solid var(--line);border-radius:9px;padding:10px 12px;color:var(--text);margin-bottom:12px"></div>
+    </div>
+    <div id="taskModalError" style="color:#F87171;font-size:12px;margin-bottom:10px;display:none"></div>
+    <div class="confirm-acts">
+      <button class="btn ghost" style="flex:1;justify-content:center" data-action="close-task">Cancel</button>
+      <button class="btn" style="flex:1;justify-content:center" data-action="save-task">Save</button>
     </div>
   </div>
 </div>

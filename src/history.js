@@ -11,7 +11,17 @@ export const HISTORY_KINDS={
   next_action:{label:'Next step',color:'#A855F7'},
   email_drafted:{label:'Outreach',color:'#22C55E'},
   value:{label:'Value',color:'#22C55E'},
+  // Manually logged interactions (the drawer's "Log activity" control) and follow-up (task)
+  // lifecycle events — kept in the same lead_history log as everything above, not a new table.
+  call:{label:'Call',color:'#4D9FFF'},
+  email:{label:'Email',color:'#22C55E'},
+  meeting:{label:'Meeting',color:'#A855F7'},
+  follow_up:{label:'Follow-up',color:'#F5A524'},
 };
+
+// The kinds a user can log by hand from the drawer (vs. kinds the app logs automatically, like
+// stage_change/next_action/value/follow_up).
+export const LOGGABLE_KINDS=['call','email','meeting','note'];
 
 export function dbHistoryToClient(r){
   return {id:r.id,leadId:r.lead_id,at:new Date(r.at),kind:r.kind,body:r.body||'',meta:r.meta||{}};

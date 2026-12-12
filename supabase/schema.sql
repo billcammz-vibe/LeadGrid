@@ -2,7 +2,7 @@
 -- GENERATED FILE — DO NOT EDIT BY HAND.
 -- This is a snapshot of the database as it looks after every file in supabase/migrations/ has run
 -- (the migrations are the single source of truth). Regenerate it with:   npm run schema
--- It was built from: 20261211000000_opportunity_score.sql
+-- It was built from: 20261212000000_tasks.sql
 --
 -- Fresh project, no CLI:  paste this whole file into the Supabase SQL editor and run it ONCE.
 -- Fresh project, CLI:     don't use this file — run `supabase db push` (it applies the migrations).
@@ -240,6 +240,27 @@ CREATE TABLE public.suppressions (
 );
 
 --
+-- Name: tasks; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.tasks (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    owner_id uuid DEFAULT auth.uid() NOT NULL,
+    lead_id text NOT NULL,
+    title text NOT NULL,
+    description text,
+    due_at timestamp with time zone NOT NULL,
+    status text DEFAULT 'open'::text NOT NULL,
+    completed_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT tasks_completed_at_check CHECK (((status = ANY (ARRAY['done'::text, 'cancelled'::text])) = (completed_at IS NOT NULL))),
+    CONSTRAINT tasks_description_check CHECK (((description IS NULL) OR (char_length(description) <= 2000))),
+    CONSTRAINT tasks_status_check CHECK ((status = ANY (ARRAY['open'::text, 'done'::text, 'cancelled'::text]))),
+    CONSTRAINT tasks_title_check CHECK (((char_length(title) >= 1) AND (char_length(title) <= 200)))
+);
+
+--
 -- Name: workspace_settings; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -316,6 +337,13 @@ ALTER TABLE ONLY public.reps
 
 ALTER TABLE ONLY public.suppressions
     ADD CONSTRAINT suppressions_pkey PRIMARY KEY (id);
+
+--
+-- Name: tasks tasks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tasks
+    ADD CONSTRAINT tasks_pkey PRIMARY KEY (id);
 
 --
 -- Name: workspace_settings workspace_settings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
@@ -415,6 +443,18 @@ CREATE UNIQUE INDEX suppressions_active_uniq ON public.suppressions USING btree 
 CREATE INDEX suppressions_owner_idx ON public.suppressions USING btree (owner_id, created_at DESC);
 
 --
+-- Name: tasks_lead_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX tasks_lead_id_idx ON public.tasks USING btree (lead_id);
+
+--
+-- Name: tasks_owner_status_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX tasks_owner_status_due_idx ON public.tasks USING btree (owner_id, status, due_at);
+
+--
 -- Name: leads leads_set_updated_at; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -425,6 +465,12 @@ CREATE TRIGGER leads_set_updated_at BEFORE UPDATE ON public.leads FOR EACH ROW E
 --
 
 CREATE TRIGGER suppressions_only_lift BEFORE UPDATE ON public.suppressions FOR EACH ROW EXECUTE FUNCTION public.suppressions_only_lift();
+
+--
+-- Name: tasks tasks_set_updated_at; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER tasks_set_updated_at BEFORE UPDATE ON public.tasks FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
 
 --
 -- Name: api_usage api_usage_owner_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
@@ -530,6 +576,20 @@ ALTER TABLE ONLY public.suppressions
 
 ALTER TABLE ONLY public.suppressions
     ADD CONSTRAINT suppressions_owner_id_fkey FOREIGN KEY (owner_id) REFERENCES auth.users(id) ON DELETE CASCADE;
+
+--
+-- Name: tasks tasks_lead_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tasks
+    ADD CONSTRAINT tasks_lead_id_fkey FOREIGN KEY (lead_id) REFERENCES public.leads(id) ON DELETE CASCADE;
+
+--
+-- Name: tasks tasks_owner_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tasks
+    ADD CONSTRAINT tasks_owner_id_fkey FOREIGN KEY (owner_id) REFERENCES auth.users(id) ON DELETE CASCADE;
 
 --
 -- Name: workspace_settings workspace_settings_owner_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
@@ -817,6 +877,46 @@ CREATE POLICY suppressions_select_own ON public.suppressions FOR SELECT TO authe
 --
 
 CREATE POLICY suppressions_update_own ON public.suppressions FOR UPDATE TO authenticated USING ((owner_id = ( SELECT auth.uid() AS uid))) WITH CHECK ((owner_id = ( SELECT auth.uid() AS uid)));
+
+--
+-- Name: tasks; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.tasks ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: tasks tasks_delete_own; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tasks_delete_own ON public.tasks FOR DELETE TO authenticated USING ((EXISTS ( SELECT 1
+   FROM public.leads l
+  WHERE ((l.id = tasks.lead_id) AND (l.owner_id = ( SELECT auth.uid() AS uid))))));
+
+--
+-- Name: tasks tasks_insert_own; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tasks_insert_own ON public.tasks FOR INSERT TO authenticated WITH CHECK (((owner_id = ( SELECT auth.uid() AS uid)) AND (EXISTS ( SELECT 1
+   FROM public.leads l
+  WHERE ((l.id = tasks.lead_id) AND (l.owner_id = ( SELECT auth.uid() AS uid)))))));
+
+--
+-- Name: tasks tasks_select_own; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tasks_select_own ON public.tasks FOR SELECT TO authenticated USING ((EXISTS ( SELECT 1
+   FROM public.leads l
+  WHERE ((l.id = tasks.lead_id) AND (l.owner_id = ( SELECT auth.uid() AS uid))))));
+
+--
+-- Name: tasks tasks_update_own; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tasks_update_own ON public.tasks FOR UPDATE TO authenticated USING ((EXISTS ( SELECT 1
+   FROM public.leads l
+  WHERE ((l.id = tasks.lead_id) AND (l.owner_id = ( SELECT auth.uid() AS uid)))))) WITH CHECK (((owner_id = ( SELECT auth.uid() AS uid)) AND (EXISTS ( SELECT 1
+   FROM public.leads l
+  WHERE ((l.id = tasks.lead_id) AND (l.owner_id = ( SELECT auth.uid() AS uid)))))));
 
 --
 -- Name: workspace_settings; Type: ROW SECURITY; Schema: public; Owner: -

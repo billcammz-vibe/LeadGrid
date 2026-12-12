@@ -5,7 +5,8 @@ import {ic} from './icons.js';
 import {aiScaffold,renderAI,setCurLead,regenEmail,refreshReviewSummary,sendGmail,sendDefault,copyEmail,checkEmailFooter} from './outreach.js';
 import {deleteLead,auditLeadSite,setStage,saveLeadNotes,saveLeadNextAction,saveLeadValue,pickLeadPackage} from './data.js';
 import {delegate} from './actions.js';
-import {historyFor,HISTORY_KINDS} from './history.js';
+import {historyFor,HISTORY_KINDS,LOGGABLE_KINDS,addHistory} from './history.js';
+import {tasksForLead,openTaskModal,completeTask,cancelTask,rescheduleTask} from './tasks.js';
 import {consentSectionHtml,saveConsentFromDrawer,suppressFromDrawer} from './compliance.js';
 
 // Website row in Details: link + (once checked) a compact speed/mobile/HTTPS/booking readout,
@@ -30,8 +31,39 @@ function siteRow(l){
   return `${link}<div style="margin-top:4px;font-size:12px">${parts}<div style="margin-top:2px"><a data-action="audit-site" data-id="${id}" style="cursor:pointer;color:var(--dim)">Re-check</a></div></div>`;
 }
 
+// Compact follow-up list for the drawer (the full Overdue/Upcoming/Completed view is src/tasks.js;
+// this just shows this one lead's tasks with the same complete/reschedule/cancel actions).
+function followUpsHtml(l){
+  const tasks=tasksForLead(l.id);
+  const lid=escAttr(l.id);
+  const rows=tasks.map(t=>{
+    const overdue=t.status==='open'&&t.dueAt.getTime()<Date.now();
+    const when=t.status==='open'
+      ?(overdue?`<span style="color:#F87171;font-weight:600">Overdue — ${esc(t.dueAt.toLocaleDateString())}</span>`:esc(t.dueAt.toLocaleDateString()))
+      :(t.status==='done'?'Done · ':'Cancelled · ')+esc(timeAgo(t.completedAt));
+    const acts=t.status==='open'
+      ?`<button class="btn ghost" style="padding:4px 9px;font-size:11.5px" data-action="task-complete" data-id="${escAttr(t.id)}">${ic('check','',12)}</button>
+        <input type="date" style="width:110px;background:var(--ink);border:1px solid var(--line);border-radius:7px;padding:4px 6px;font-size:11.5px;color:var(--text)" data-on-change="task-reschedule" data-id="${escAttr(t.id)}" value="${escAttr(t.dueAt.toISOString().slice(0,10))}">
+        <button class="btn ghost" style="padding:4px 9px;font-size:11.5px;color:#F87171" data-action="task-cancel" data-id="${escAttr(t.id)}">Cancel</button>`
+      :'';
+    return `<div class="histrow" style="align-items:center"><span class="histdot" style="background:${overdue?'#F87171':'#F5A524'}"></span><div class="histbody" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:140px"><b style="font-size:12.5px">${esc(t.title)}</b><div style="font-size:11.5px">${when}</div></div><div style="display:flex;gap:6px;align-items:center">${acts}</div></div></div>`;
+  }).join('');
+  return `${rows||'<div style="color:var(--dim);font-size:12.5px;margin-bottom:10px">No follow-ups scheduled.</div>'}
+    <button class="btn ghost" style="margin-top:8px" data-action="new-task" data-id="${lid}">${ic('plus','',13)} New follow-up</button>`;
+}
+
+let curDrawerLeadId=null;
+function logActivity(id){
+  const kindEl=$('#log-kind'),bodyEl=$('#log-body');
+  if(!kindEl||!bodyEl)return;
+  const kind=kindEl.value,body=bodyEl.value.trim();
+  if(!body)return;
+  addHistory(id,kind,body,{});
+  openLead(id);
+}
 export function openLead(id){
   const l=leadById(id),r=repById(l.rep);
+  curDrawerLeadId=id;
   setCurLead(id);
   const flow=STAGES.filter(s=>s.id!=='lost');
   const nextAtVal=l.nextActionAt?String(l.nextActionAt).slice(0,10):'';
@@ -73,7 +105,15 @@ export function openLead(id){
         </div>
         <div id="lead-value-hint" class="enrichnote" style="${l.value!=null?'display:none':''}">Unvalued — not counted in pipeline totals. ${SETTINGS.packages.length?'':'Add service packages in Settings to pick one here, or type an amount.'}</div>
       </div>
+      <div class="dsec"><div class="st">Follow-ups</div>
+        ${followUpsHtml(l)}
+      </div>
       <div class="dsec"><div class="st">History</div>
+        <div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap">
+          <select id="log-kind" class="emsubj" style="width:110px;margin:0">${LOGGABLE_KINDS.map(k=>`<option value="${escAttr(k)}">${esc((HISTORY_KINDS[k]||{}).label||k)}</option>`).join('')}</select>
+          <input id="log-body" class="emsubj" style="flex:1;min-width:150px;margin:0" placeholder="What happened?">
+          <button class="btn ghost" style="padding:9px 14px" data-action="log-activity" data-id="${lid}">${ic('plus','',13)} Log</button>
+        </div>
         ${hist.length
           ? `<div class="histlog">${hist.map(h=>{const k=HISTORY_KINDS[h.kind]||{color:'#7C8AA0'};return `<div class="histrow"><span class="histdot" style="background:${k.color}"></span><div class="histbody">${esc(h.body)}<time>${timeAgo(h.at)}</time></div></div>`;}).join('')}</div>`
           : '<div style="color:var(--dim);font-size:12.5px">No activity yet.</div>'}
@@ -118,8 +158,13 @@ delegate($('#drawer'),{
   'save-consent':({id})=>saveConsentFromDrawer(id),
   'suppress-lead':({id})=>suppressFromDrawer(id).then(()=>{const l=leadById(id);if(l)regenEmail();}),
   'goto-compliance':()=>{closeDrawer();const a=document.querySelector('#nav a[data-view="compliance"]');if(a)a.click();},
+  'new-task':({id})=>openTaskModal(id),
+  'task-complete':({id})=>{completeTask(id);if($('#drawer').classList.contains('open'))openLead(curDrawerLeadId);},
+  'task-cancel':({id})=>{cancelTask(id);if($('#drawer').classList.contains('open'))openLead(curDrawerLeadId);},
+  'log-activity':({id})=>logActivity(id),
 });
 delegate($('#drawer'),{'check-footer':()=>checkEmailFooter()},'input','on-input');
 delegate($('#drawer'),{'save-notes':({id})=>saveLeadNotes(id),'save-next':({id})=>saveLeadNextAction(id)},'focusout','on-focusout');
-delegate($('#drawer'),{'save-next':({id})=>saveLeadNextAction(id),'pick-package':({id})=>pickLeadPackage(id),'save-value':({id})=>saveLeadValue(id)},'change','on-change');
+delegate($('#drawer'),{'save-next':({id})=>saveLeadNextAction(id),'pick-package':({id})=>pickLeadPackage(id),'save-value':({id})=>saveLeadValue(id),
+  'task-reschedule':({id,el})=>{const[y,m,d]=el.value.split('-').map(Number);rescheduleTask(id,new Date(y,m-1,d,9,0,0,0));if($('#drawer').classList.contains('open'))openLead(curDrawerLeadId);}},'change','on-change');
 delegate($('#confirmModal'),{'close-confirm':()=>closeConfirm(),'do-confirm':()=>doConfirm()});
