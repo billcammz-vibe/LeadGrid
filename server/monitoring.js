@@ -27,17 +27,25 @@ const DEFAULT_SIGNAL_TYPES = [...SIGNAL_CATEGORIES];
 const FREQUENCY_MS = { daily: 24 * 60 * 60 * 1000, weekly: 7 * 24 * 60 * 60 * 1000 };
 const MAX_BACKOFF_MS = FREQUENCY_MS.weekly;
 
-// Strips tags/scripts/styles, folds whitespace, and drops digits before hashing — digits are
-// almost always a copyright year, a view counter, or a cache-busting query string, not a real
-// content change, and leaving them in would make the hash churn every single check regardless of
-// whether anything a human would call "a change" actually happened.
+// Strips tags/scripts/styles/comments and folds whitespace/case before hashing, so markup and
+// formatting differences never register as "changed". Digits are deliberately KEPT (Phase 6.1):
+// a price, phone number, address or opening-hours change is exactly the kind of meaningful content
+// change this signal exists to catch, and blanket-stripping every digit (the original Phase 6
+// behavior) hid all of those. The one digit pattern normalized away is a copyright year/range
+// ("© 2026", "copyright 2025-2026") — the single well-known, narrowly-identifiable volatile numeric
+// pattern that would otherwise false-positive on every site, every January 1st, with nothing a
+// human would call a real change. A live visitor counter or similar highly volatile numeric widget
+// is a known, accepted limitation (see docs/LEADGRID_UPGRADE_PLAN.md's Phase 6.1 section) — it is
+// not special-cased, since doing so reliably would need page-structure analysis, which this
+// deliberately deterministic, cheap check does not do.
 function normalizeForHash(html) {
   return String(html || '')
     .replace(/<script[\s\S]*?<\/script>/gi, ' ')
     .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<!--[\s\S]*?-->/g, ' ')
     .replace(/<[^>]+>/g, ' ')
     .toLowerCase()
-    .replace(/[0-9]+/g, '')
+    .replace(/(?:©|\(c\)|copyright)\s*\d{4}(?:\s*[-–—]\s*\d{4})?/gi, ' copyright_year ')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -49,6 +57,13 @@ function normalizeUrl(url) {
   return /^https?:\/\//i.test(url) ? url : 'https://' + url;
 }
 
+// Status codes that usually mean an automated request got blocked or throttled (bot protection,
+// rate limiting) — NOT that the business's site is actually down. Reporting these as "down" would
+// false-positive on every site that simply doesn't like scrapers (a common, unrelated-to-the-
+// business condition), so they are treated as inconclusive instead, the same as a fetch LeadGrid
+// never attempted (reachable: null — never reported as a signal either way, not a false "missing").
+const LIKELY_BLOCKED_STATUSES = new Set([401, 403, 429]);
+
 // One fetch of the business's own site, turned into the three deterministic facts every
 // website-based signal needs. Never throws for an ordinary unreachable site (that IS the
 // `website_down` signal, not a check failure) — only a safeFetch SSRF/validation error (`blocked`)
@@ -57,10 +72,17 @@ async function checkWebsite(url) {
   if (!url) return { reachable: null, contentHash: null, hasBooking: null, error: null };
   try {
     const res = await safeFetch(normalizeUrl(url), { headers: { 'User-Agent': 'Mozilla/5.0 (compatible; LeadGridBot/1.0)' }, maxBytes: 1000000 });
-    if (!res.ok) return { reachable: false, contentHash: null, hasBooking: null, error: `HTTP ${res.status}` };
-    return { reachable: true, contentHash: hashContent(res.text), hasBooking: BOOKING_PATTERNS.test(res.text), error: null };
+    if (res.ok) return { reachable: true, contentHash: hashContent(res.text), hasBooking: BOOKING_PATTERNS.test(res.text), error: null };
+    if (LIKELY_BLOCKED_STATUSES.has(res.status)) return { reachable: null, contentHash: null, hasBooking: null, error: `HTTP ${res.status} (likely blocked/rate-limited, not treated as down)` };
+    return { reachable: false, contentHash: null, hasBooking: null, error: `HTTP ${res.status}` };
   } catch (err) {
     if (err && err.blocked) throw err;
+    // A single failed attempt (timeout, DNS hiccup, connection reset) is indistinguishable here from
+    // genuine downtime — a known, accepted limitation of a one-shot deterministic check (see
+    // docs/LEADGRID_UPGRADE_PLAN.md's Phase 6.1 section). A retry-before-declaring-down was
+    // considered and deliberately not added: doubling the worst-case latency of every down site
+    // risks the scheduled batch overrunning its own time limit, which is a worse reliability
+    // trade-off than an occasional false "down" on a genuinely transient blip.
     return { reachable: false, contentHash: null, hasBooking: null, error: err.message || 'fetch failed' };
   }
 }
@@ -85,7 +107,7 @@ function diffSignals({ prevFingerprint, current, leadSocials } = {}) {
     } else if (prev && prev.reachable === false && current.reachable === true) {
       out.push({ category: 'website_recovered', summary: 'Their website is back online.', evidence: 'A previously unreachable site responded successfully again.', significance: 20, fingerprint: 'up:' + (current.contentHash || '') });
     } else if (prev && prev.reachable !== false && current.reachable === true && prev.contentHash && current.contentHash && prev.contentHash !== current.contentHash) {
-      out.push({ category: 'website_changed', summary: 'Their website content changed.', evidence: 'The page content differs from the last check (after ignoring markup, whitespace and digits).', significance: 35, fingerprint: 'changed:' + current.contentHash });
+      out.push({ category: 'website_changed', summary: 'Their website content changed.', evidence: 'The page content differs from the last check (after ignoring markup, formatting and the copyright year).', significance: 35, fingerprint: 'changed:' + current.contentHash });
     }
     if (current.hasBooking === true && (prev ? prev.hasBooking !== true : true)) {
       out.push({ category: 'booking_link_added', summary: 'An online booking link appeared on their site.', evidence: 'Found booking-related text or a known booking-provider link on the page that was not there on the previous check.', significance: 40, fingerprint: 'booking' });

@@ -24,16 +24,40 @@ describe('hashContent / normalizeForHash', () => {
   it('is stable for the same content', () => {
     expect(hashContent('<p>Hello World</p>')).toBe(hashContent('<p>Hello World</p>'));
   });
-  it('ignores digits (copyright years, counters) so they do not cause false "changed" signals', () => {
-    expect(hashContent('© 2026 Acme. Visitor #4821')).toBe(hashContent('© 2099 Acme. Visitor #1'));
+  it('ignores a copyright year (and a year range) so that alone never causes a false "changed" signal', () => {
+    expect(hashContent('© 2026 Acme Inc. All rights reserved.')).toBe(hashContent('© 2099 Acme Inc. All rights reserved.'));
+    expect(hashContent('Copyright 2020-2026 Acme')).toBe(hashContent('Copyright 2020-2099 Acme'));
   });
-  it('ignores tags, scripts and styles, and is case/whitespace-insensitive', () => {
-    const a = hashContent('<script>track()</script><h1>Open Now</h1><style>.x{color:red}</style>');
+  it('ignores tags, scripts, styles, comments, and is case/whitespace-insensitive', () => {
+    const a = hashContent('<script>track()</script><h1>Open Now</h1><style>.x{color:red}</style><!-- build 123 -->');
     const b = hashContent('   OPEN    NOW   ');
     expect(a).toBe(b);
   });
   it('differs for genuinely different text', () => {
     expect(hashContent('We are open')).not.toBe(hashContent('We are closed'));
+  });
+
+  // Phase 6.1: the original digit-stripping normalization hid meaningful numeric changes — a
+  // price, a phone number, a street address, opening hours — exactly the kind of change this
+  // signal exists to catch. Digits outside the copyright-year pattern are now preserved.
+  describe('Phase 6.1: meaningful numeric content is preserved', () => {
+    it('detects a price change', () => {
+      expect(hashContent('<p>Haircuts from $49</p>')).not.toBe(hashContent('<p>Haircuts from $59</p>'));
+    });
+    it('detects a phone number change', () => {
+      expect(hashContent('Call us at 555-0100')).not.toBe(hashContent('Call us at 555-0199'));
+    });
+    it('detects an address change', () => {
+      expect(hashContent('Find us at 12 Main Street')).not.toBe(hashContent('Find us at 48 Main Street'));
+    });
+    it('detects an opening-hours change', () => {
+      expect(hashContent('Open 9am-5pm Mon-Fri')).not.toBe(hashContent('Open 9am-9pm Mon-Fri'));
+    });
+    it('a copyright-year bump alone, with everything else unchanged, still does not register as a change', () => {
+      const a = hashContent('<footer>© 2026 Acme. Call 555-0100.</footer>');
+      const b = hashContent('<footer>© 2027 Acme. Call 555-0100.</footer>');
+      expect(a).toBe(b);
+    });
   });
 });
 
@@ -68,6 +92,23 @@ describe('checkWebsite', () => {
     fetchImpl = async () => { throw Object.assign(new Error('blocked'), { blocked: true }); };
     await expect(checkWebsite('acme.test')).rejects.toMatchObject({ blocked: true });
   });
+
+  // Phase 6.1: distinguish "the site actually appears down" (5xx, network failure) from "an
+  // automated request got blocked or throttled" (401/403/429) — the latter is NOT reported as
+  // down, since that would false-positive on every site with ordinary bot protection.
+  describe('Phase 6.1: blocked/rate-limited is not reported as down', () => {
+    it.each([401, 403, 429])('HTTP %i is inconclusive (reachable: null), not "down"', async (status) => {
+      fetchImpl = async () => ({ ok: false, status, text: '' });
+      const r = await checkWebsite('acme.test');
+      expect(r.reachable).toBeNull();
+      expect(r.error).toMatch(/blocked|rate-limited/);
+    });
+    it.each([500, 502, 503])('HTTP %i is still reported as down', async (status) => {
+      fetchImpl = async () => ({ ok: false, status, text: '' });
+      const r = await checkWebsite('acme.test');
+      expect(r.reachable).toBe(false);
+    });
+  });
 });
 
 describe('diffSignals', () => {
@@ -83,6 +124,12 @@ describe('diffSignals', () => {
   it('website_recovered: was down, now reachable', () => {
     const out = diffSignals({ prevFingerprint: { reachable: false }, current: up(), leadSocials: {} });
     expect(out.map((s) => s.category)).toContain('website_recovered');
+  });
+  it('Phase 6.1: recovery is only recorded after a previously detected outage, not after a merely inconclusive (blocked) check', () => {
+    // reachable: null means "we couldn't tell" (e.g. the last check hit a 403) — it is never a
+    // confirmed outage, so a later successful check must not be reported as a "recovery".
+    const out = diffSignals({ prevFingerprint: { reachable: null }, current: up(), leadSocials: {} });
+    expect(out.map((s) => s.category)).not.toContain('website_recovered');
   });
   it('website_changed: hash differs from last time', () => {
     const out = diffSignals({ prevFingerprint: { reachable: true, contentHash: 'h0' }, current: up({ contentHash: 'h1' }), leadSocials: {} });
@@ -228,5 +275,42 @@ describe('runMonitoringBatch', () => {
     const repo = fakeRepo({ monitors: [m] });
     await runMonitoringBatch(repo, { now: new Date() });
     expect(socialsImpl).not.toHaveBeenCalled();
+  });
+
+  // Phase 6.1: reliability under partial failure.
+  describe('Phase 6.1: partial batch failures', () => {
+    it('one monitor failing does not stop the others in the same batch from being processed', async () => {
+      const failing = { ...baseMonitor(), id: 'm-fail', lead: { ...baseMonitor().lead, id: 'lead-fail', web: 'bad.test' } };
+      const ok = { ...baseMonitor(), id: 'm-ok', lead: { ...baseMonitor().lead, id: 'lead-ok', web: 'good.test' } };
+      fetchImpl = async (url) => {
+        if (String(url).includes('bad.test')) throw Object.assign(new Error('bad url'), { blocked: true });
+        return { ok: true, text: 'fine' };
+      };
+      const repo = fakeRepo({ monitors: [failing, ok] });
+      const out = await runMonitoringBatch(repo, { now: new Date() });
+      expect(out.processed).toBe(2);
+      expect(out.succeeded).toBe(1);
+      expect(out.failed).toBe(1);
+      expect(repo.markSuccess).toHaveBeenCalledTimes(1);
+      expect(repo.markFailure).toHaveBeenCalledTimes(1);
+    });
+
+    it('a failed check never calls markSuccess, so last_success_at can never be advanced by a failed run', async () => {
+      fetchImpl = async () => { throw Object.assign(new Error('bad url'), { blocked: true }); };
+      const repo = fakeRepo({ monitors: [baseMonitor()] });
+      await runMonitoringBatch(repo, { now: new Date() });
+      expect(repo.markSuccess).not.toHaveBeenCalled();
+    });
+
+    it('a cooldown only suppresses the SAME fingerprint — a genuinely different, materially new condition on the same lead still fires', async () => {
+      fetchImpl = async () => ({ ok: true, text: 'Book an appointment now' }); // booking_link_added, fingerprint 'booking'
+      const m = { ...baseMonitor(), fingerprint: { reachable: true, contentHash: 'old', hasBooking: false } };
+      // hasRecentSignal only reports a duplicate for a DIFFERENT fingerprint than the one about to
+      // be detected — i.e. some unrelated earlier signal is within cooldown, but not this one.
+      const repo = fakeRepo({ monitors: [m], hasRecentSignal: vi.fn(async ({ fingerprint }) => fingerprint !== 'booking') });
+      const out = await runMonitoringBatch(repo, { now: new Date() });
+      expect(out.signalsCreated).toBe(1);
+      expect(repo.insertSignals).toHaveBeenCalledWith(expect.objectContaining({ signals: [expect.objectContaining({ fingerprint: 'booking' })] }));
+    });
   });
 });

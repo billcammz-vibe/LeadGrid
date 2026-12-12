@@ -152,4 +152,30 @@ describe('lead_signals RLS: scoped through the parent lead\'s owner', () => {
     await q(`delete from leads where id = 'lm-sig-cascade'`);
     expect((await q(`select * from lead_signals where lead_id = 'lm-sig-cascade'`)).rows).toHaveLength(0);
   });
+
+  // Phase 6.1: this is the exact boundary the Dashboard's dismiss/convert actions depend on — a
+  // security test the Phase 6 suite named (SELECT isolation, cascade) but never actually wrote for
+  // UPDATE/DELETE.
+  it('owner A cannot dismiss, convert, or otherwise update owner B\'s signal', async () => {
+    await as(B);
+    await q(`insert into lead_signals (lead_id, category, summary, fingerprint) values ('lm-lead-b', 'website_down', 'B signal to protect', 'fprotect')`);
+    const { rows: [bs] } = await q(`select id from lead_signals where fingerprint = 'fprotect'`);
+    await as(A);
+    expect((await q(`update lead_signals set status = 'dismissed', resolved_at = now() where id = $1 returning id`, [bs.id])).rows).toHaveLength(0);
+    expect((await q(`update lead_signals set status = 'converted', resolved_at = now() where id = $1 returning id`, [bs.id])).rows).toHaveLength(0);
+    expect((await q(`delete from lead_signals where id = $1 returning id`, [bs.id])).rows).toHaveLength(0);
+    await as(B);
+    expect((await q(`select status from lead_signals where id = $1`, [bs.id])).rows[0].status).toBe('new');
+  });
+
+  it('owner A cannot turn monitoring on/off for, or change the settings of, owner B\'s monitor', async () => {
+    await as(B);
+    // lm-lead-b already has owner B's monitor from an earlier test in this file; reuse it rather
+    // than insert a second one (lead_monitors_one_per_lead would reject that).
+    const { rows: [bm] } = await q(`select id, min_significance from lead_monitors where lead_id = 'lm-lead-b'`);
+    await as(A);
+    expect((await q(`update lead_monitors set min_significance = 0 where id = $1 returning id`, [bm.id])).rows).toHaveLength(0);
+    await as(B);
+    expect((await q(`select min_significance from lead_monitors where id = $1`, [bm.id])).rows[0].min_significance).toBe(bm.min_significance);
+  });
 });

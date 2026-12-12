@@ -719,4 +719,165 @@ offering to edit it first.
 
 ---
 
-*This plan is an audit-stage estimate based on static code inspection, not a committed schedule. Phases 1 through 5 (plus the 5.1 hardening pass) and Phase 6 above have been implemented as described. Phase 6's scheduled production monitoring is not yet enabled — see its deployment checklist. Await explicit approval before starting Phase 7.*
+## Phase 6.1 — Monitoring Reliability and Security Hardening (implemented)
+
+A narrowly scoped follow-up to Phase 6, not a new phase of the roadmap: fixes four gaps found on
+review of the deterministic detection logic and the scheduled batch runner's concurrency/security
+posture. No new signal type, no new dependency, no schema change, no dashboard redesign, no change
+to Phase 2 scoring, and scheduled production monitoring remains disabled throughout.
+
+**1. Content fingerprint accuracy.** The original `normalizeForHash` (`server/monitoring.js`)
+stripped every digit before hashing, reasoning that digits were "almost always a copyright year, a
+view counter, or a cache-busting query string." That reasoning was wrong in an important way: it
+also stripped prices, phone numbers, street addresses and opening hours — exactly the content a
+monitoring feature exists to catch changing. Fixed by normalizing away only the one well-known,
+narrowly-identifiable volatile numeric pattern — a copyright year or year range ("© 2026",
+"copyright 2020-2026") — via a specific regex, while leaving every other digit in the hashed text
+untouched. HTML comments are now also stripped (often carry build timestamps, another source of
+pure noise). The hash is otherwise unchanged: tags/scripts/styles removed, case/whitespace folded.
+**Regression tests** (`tests/monitoring.test.js`, "Phase 6.1: meaningful numeric content is
+preserved") demonstrate a price change, a phone-number change, an address change and an
+opening-hours change each now produce a different hash, while a copyright-year bump with everything
+else identical still does not — and the existing "ignores tags/scripts/styles, case/whitespace"
+tests were extended to cover HTML comments too. No page-structure analysis was added — this is still
+a single regex pass over the same already-fetched text, same cost as before.
+
+**2. Monitoring concurrency and partial failures.** Reviewed `claimMonitor` (`server/monitoringRepo.js`)
+against the four reliability requirements:
+
+- *Two simultaneous cron requests cannot process the same monitor concurrently* — the ORIGINAL claim
+  (`UPDATE … WHERE next_check_at = <value just read>`) only protected the instant of that one
+  UPDATE. `next_check_at` stayed unchanged for the whole remaining check (a site fetch, maybe a
+  social lookup — real wall-clock seconds), so a second overlapping worker reading the same stale
+  snapshot could still successfully claim the same monitor a moment later — a real race window, not
+  a hypothetical one. **Fixed**: the claiming update now also advances `next_check_at` forward by a
+  new `CLAIM_LEASE_MS` (10 minutes) in the SAME atomic write that checks the old value — so a second
+  claim attempt built from the same stale snapshot now finds zero matching rows, for the entire
+  processing window, not just the write instant.
+- *A monitor cannot be claimed by two workers at once* — the same atomic `UPDATE … WHERE …` fix above;
+  Postgres's own row-level locking inside one UPDATE statement was already atomic, the bug was that
+  the WHERE condition stayed true for too long afterward.
+- *Failed monitors do not prevent other monitors in the batch from being processed* — already true in
+  `runMonitoringBatch`'s per-monitor `try`/`catch` inside its loop; added an explicit regression test
+  (two monitors, one fails, one succeeds, both processed with correct counts) since this was asserted
+  but never actually demonstrated with more than one monitor in the batch.
+- *Processing failures are recorded accurately* / *a failed run does not incorrectly advance a
+  monitor's successful-check timestamp* — already correct (`markFailure` never touches
+  `last_success_at`; only `markSuccess` does), confirmed by a new explicit test and by making
+  `markSuccess` take its timestamp from the injected `now` rather than the wall clock (a
+  determinism/testability fix, not a behavior change — it already always ran with real data in
+  production).
+- *Stuck or abandoned processing claims can eventually be recovered safely* — this is what the lease
+  in the claim fix above buys for free: if a worker crashes or is killed after claiming a monitor but
+  before calling `markSuccess`/`markFailure`, `next_check_at` is left at `now + CLAIM_LEASE_MS`
+  rather than the real schedule — once that lease naturally elapses, the monitor becomes due again
+  and gets picked up by a future run with no separate unlock, sweep, or distributed-lock service
+  needed, exactly matching the brief's "avoid a complex distributed queue" instruction.
+
+**Regression tests**: `tests/monitoringRepo.test.js` ("Phase 6.1: the claim is a lease, not just a
+flag") confirms the claiming update advances `next_check_at` into the future while still matching
+against the OLD value, and that a stale claim attempt against an already-moved row fails cleanly.
+`tests/monitoring.test.js` ("Phase 6.1: partial batch failures") confirms a two-monitor batch with
+one failure still processes both, that a failed check never calls `markSuccess`, and that a cooldown
+only suppresses the SAME fingerprint — a genuinely different, materially new condition on the same
+lead still fires even while an unrelated earlier signal on that lead is within its own cooldown.
+
+**3. Service-role security audit.** Walked every `monitoringRepo.js` query against the checklist:
+
+- The service-role key is read only in `api/monitor-run.js`, from an env var, and never passed to or
+  reachable by the browser — unchanged from Phase 6, reconfirmed.
+- Every user-facing monitoring action (toggle, settings, dismiss, convert) still goes
+  browser→Supabase under the normal per-user anon-key session — `monitoringRepo.js`'s service-role
+  client is used ONLY inside `api/monitor-run.js`, never for anything a signed-in user triggers
+  directly.
+- `fetchDueMonitors`'s join to `leads` already meant a monitor could never be processed for a lead
+  that no longer exists (dropped, not crashed). Added a second, previously-missing check
+  (Phase 6.1): the row is now also dropped, with a logged warning, if `lead_monitors.owner_id` does
+  not match the joined `leads.owner_id` — a defense-in-depth check against a future bug elsewhere
+  (a bad migration, a policy regression) ever letting this service-role query process, and write
+  signals for, a lead-monitor pair that doesn't actually belong to the same owner. RLS already
+  guarantees this invariant at write time; this is the one remaining check for the one query that
+  bypasses RLS by design.
+- Signal creation (`insertSignals`) only ever uses `ownerId`/`leadId` values that originated from
+  `fetchDueMonitors`'s own server-side read (never from a client-provided parameter anywhere in this
+  module) — confirmed by re-reading every call site; no client-provided owner ID is trusted
+  anywhere in the monitoring pipeline.
+- Signal dismissal/conversion cross-user isolation was already enforced by `lead_signals`' RLS
+  `update`/`delete` policies (via the parent lead's owner, same as `select`) — but the Phase 6
+  migration test suite only ever tested `select` isolation and cascade-delete for this table, never
+  `update`/`delete` rejection. **Added** (`tests/lead-monitoring-migration.test.js`): owner A cannot
+  dismiss, convert, or delete owner B's signal; owner A cannot change owner B's monitor settings
+  either (a second gap in the same category — only `select` isolation had a test).
+- Cron authorization failing closed when the secret is missing/invalid was already implemented and
+  tested in Phase 6; re-verified, unchanged.
+
+**4. Detection quality.** No new signal types added, per the brief's restriction. Reviewed the five
+existing ones against the five quality bullets:
+
+- *Website downtime distinguished from temporary network failures and blocked requests* — the
+  ORIGINAL `checkWebsite` (`server/monitoring.js`) treated ANY non-2xx response as "down", including
+  401/403/429 — which usually means an automated request got blocked or rate-limited by ordinary bot
+  protection, not that the business's site is actually offline. **Fixed**: 401/403/429 now map to
+  `reachable: null` (inconclusive — the existing, pre-established convention for "couldn't tell",
+  never reported as a signal either way), while only a genuine server error (5xx) or a network-level
+  exception still maps to `reachable: false` ("down"). A single transient network blip (a timeout, a
+  DNS hiccup) remains indistinguishable from genuine downtime with this one-shot check — a retry was
+  considered and explicitly rejected: it would double the worst-case latency of every down-site
+  check, risking the scheduled batch (processed sequentially, bounded by the function's own time
+  limit) overrunning that limit, which is a worse reliability trade-off than an occasional false
+  "down" on a genuinely transient blip. **Documented as an accepted limitation**, not solved.
+- *Recovery is only recorded after a previously detected outage* — already correctly implemented
+  (`website_recovered` requires `prev.reachable === false`, strictly, which `null`/inconclusive never
+  satisfies); added a regression test making this explicit (a prior inconclusive/blocked check must
+  not be reported as a "recovery" once the site responds normally again).
+- *Website changes are not triggered by irrelevant formatting changes* — already true (hash
+  normalization folds case/whitespace/tags) and now additionally strips HTML comments; see point 1's
+  regression tests for both directions (formatting changes ignored, numeric content changes caught).
+- *Booking and social signals are deduplicated* — already true via the fingerprint+cooldown mechanism
+  (unchanged in this pass); reconfirmed by the existing `diffSignals` dedup tests.
+- *Cooldowns do not suppress genuinely new, materially different signals* — true by construction
+  (`hasRecentSignal` matches on the exact `category`+`fingerprint` tuple, so a different hash/handle
+  is never treated as a duplicate of an unrelated earlier one); added an explicit regression test
+  (see point 2's test list) rather than relying on that being merely implied by the existing tests.
+
+**Limitations that cannot be solved reliably with the current deterministic checks, stated
+plainly**: a single transient network failure at check time is indistinguishable from genuine
+downtime (see above — a deliberate cost/latency trade-off, not an oversight). `website_changed`
+still only proves *something* in the text changed, not what — it cannot say "this was a price
+change" versus "this was a typo fix" without reading the actual diff, which this deterministic check
+does not do. A live visitor counter or similarly volatile numeric widget elsewhere on the page is
+not specially handled (only the copyright-year pattern is) and could still occasionally cause a
+`website_changed` signal with nothing a human would call a real change behind it; handling that
+reliably would require page-structure analysis, which this phase's brief explicitly asked to avoid.
+
+**5. Tests and verification.** 21 new/changed tests across three files (all server-side, all fakes/
+mocks/in-memory Postgres — no network call, no Claude call, no live Supabase):
+- `tests/monitoring.test.js`: 5 numeric-content-preservation tests, 2 digit/comment-normalization
+  updates, 5 blocked-vs-down tests, 1 recovery-requires-prior-outage test, 3 partial-batch-failure/
+  cooldown-independence tests.
+- `tests/monitoringRepo.test.js`: 1 owner-mismatch-filtering test, 2 claim-lease tests, 1
+  deterministic-`now` test for `markSuccess`.
+- `tests/lead-monitoring-migration.test.js`: 2 new cross-owner UPDATE/DELETE rejection tests
+  (`lead_signals` dismiss/convert/delete, `lead_monitors` settings).
+
+`npm test`: **984/984 passing** (up from 963 after Phase 6; 21 new, none removed). `npm run lint`:
+clean. `npm run schema:check`: unchanged, still 15 migrations (no schema change in this pass — the
+hardening is entirely in `server/monitoring.js`/`server/monitoringRepo.js` and tests). `npm run
+build`: succeeds.
+
+**Files changed:** `server/monitoring.js` (`normalizeForHash` preserves digits except copyright
+years, strips HTML comments; `checkWebsite` distinguishes blocked/rate-limited from down; updated
+`website_changed` evidence text), `server/monitoringRepo.js` (`claimMonitor` lease, `fetchDueMonitors`
+owner-consistency filter + warning, `markSuccess` takes `now`), `tests/monitoring.test.js`,
+`tests/monitoringRepo.test.js`, `tests/lead-monitoring-migration.test.js`, `CLAUDE.md`,
+`docs/LEADGRID_UPGRADE_PLAN.md`.
+
+**Deployment requirements: unchanged from Phase 6.** This is a logic-only hardening pass — no new
+migration, no new env var, no new dependency. The same Phase 6 checklist still applies before
+enabling scheduled production monitoring (`MONITOR_CRON_SECRET`, `SUPABASE_SERVICE_ROLE_KEY`, confirm
+the `20261213000000_lead_monitoring.sql` migration is applied in production, decide on the cron
+schedule). No cron activation and no production deployment were performed as part of this pass.
+
+---
+
+*This plan is an audit-stage estimate based on static code inspection, not a committed schedule. Phases 1 through 5 (plus the 5.1 hardening pass), Phase 6, and the Phase 6.1 hardening pass above have been implemented as described. Scheduled production monitoring is not yet enabled — see Phase 6's deployment checklist. Await explicit approval before starting Phase 7.*
