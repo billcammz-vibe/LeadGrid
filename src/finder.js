@@ -7,8 +7,9 @@ import {ic} from './icons.js';
 import {SETTINGS,GAP_TYPES,addedProspects,state,setLivePool,LEADS} from './state.js';
 import {apiFetch,dbError} from './sb.js';
 import {pickRepForNewLead,alreadyInCRM,saveNewLead} from './data.js';
-import {updateBadges} from './router.js';
+import {updateBadges,go} from './router.js';
 import {delegate} from './actions.js';
+import {icp,hasICP,icpSummary} from './hunter.js';
 
 /* ---- area autosuggest ---- */
 // Custom-rendered area suggestions — a native <datalist> popup gets clipped by this app's
@@ -31,12 +32,32 @@ const catScopeLabel=()=>{
   return t||'any type of business';
 };
 
+// Deterministic, non-AI filter: drops a business whose name or category contains one of the
+// user's ICP exclusion keywords (case-insensitive substring match). Exported so it can be tested
+// without going through a live Places search. Normalized (lowercase, trimmed keywords) the same
+// way server/hunter.js's excludedByICP() is — the two can't share code (browser vs. Node), so keep
+// this one in step if the other ever changes. Applied before gaps/scoring, and `addFromFinder`
+// only ever reads from the already-filtered result list, so an excluded business has no path into
+// the CRM through the Finder either.
+export function filterExcluded(list,exclusions){
+  const kws=(exclusions||[]).map(k=>String(k||'').toLowerCase().trim()).filter(Boolean);
+  if(!kws.length)return list;
+  return list.filter(b=>{const hay=((b.name||'')+' '+(b.cat||'')).toLowerCase();return !kws.some(k=>hay.includes(k));});
+}
+
+function icpBannerHtml(){
+  if(!hasICP())return `<div class="enrichnote" style="margin-bottom:12px">No targeting set up yet — <span class="link" data-action="open-hunter">set up your ideal customer profile</span> to sharpen these searches and exclude businesses you don't want.</div>`;
+  return `<div class="enrichnote" style="margin-bottom:12px">Targeting: ${esc(icpSummary())} — <span class="link" data-action="open-hunter">edit</span></div>`;
+}
+
 export function renderFinder(){
+  const defaultArea=icp().area||'Mississauga, ON';
   $('#v-finder').innerHTML=`<div class="viewhead"><div><div class="t">Lead Finder</div><div class="s">Searching <b>any type of business</b> (or one you type) via Google Places — keeps only businesses with a phone number, ${MIN_REVIEWS}+ reviews, and a review complaining of no reply, no answer, or no way to book</div></div></div>
+    ${icpBannerHtml()}
     <div class="card" style="margin-bottom:16px">
       <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
         <div style="flex:1;min-width:220px" class="area-suggest-wrap"><div class="flbl">Area</div>
-          <input id="farea" autocomplete="off" value="Mississauga, ON" style="width:100%;background:var(--ink);border:1px solid var(--line);border-radius:9px;padding:10px 12px;color:var(--text)"
+          <input id="farea" autocomplete="off" value="${escAttr(defaultArea)}" style="width:100%;background:var(--ink);border:1px solid var(--line);border-radius:9px;padding:10px 12px;color:var(--text)"
             data-on-input="area-input" data-on-focusin="area-focus" data-on-focusout="area-blur">
           <div id="areaSuggest" class="area-suggest"></div></div>
         <div style="flex:1;min-width:200px"><div class="flbl">Business type <span style="color:var(--dim)">(optional)</span></div>
@@ -101,6 +122,7 @@ export async function runFinder(){
         if(biz.lat&&biz.lng)res.push(biz);
       });
     });
+    res=filterExcluded(res,icp().exclusions); // ICP exclusions — deterministic, before anything is scored
     const scanned=res.length;
     res=res.filter(b=>b.gaps&&b.gaps.length); // only businesses with a phone, enough reviews and a complaint
     setLivePool(res);
@@ -169,6 +191,7 @@ delegate($('#v-finder'),{
   'finder-gap':({id})=>setFinderGap(id),
   'finder-sort':({id})=>setFinderSort(id),
   'add-finder':({id})=>addFromFinder(Number(id)),
+  'open-hunter':()=>go('hunter'),
 });
 delegate($('#v-finder'),{'pick-area':({id,event})=>{event.preventDefault();pickArea(id);}},'mousedown','on-mousedown'); // keep focus in the box so blur doesn't hide the list first
 delegate($('#v-finder'),{'area-input':()=>renderAreaSuggest()},'input','on-input');

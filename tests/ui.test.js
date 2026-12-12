@@ -355,3 +355,259 @@ describe('lead drawer: Follow-ups section and activity logging', () => {
     expect(S.HISTORY.find((h) => h.leadId === l.id && h.kind === 'call' && h.body === 'Talked about pricing')).toBeDefined();
   });
 });
+
+/* ---- Phase 5: Universal ICP onboarding ---- */
+describe('ICP: hasICP/icp/icpSummary', () => {
+  it('the demo brief already has offer/idealClient/area, so it counts as a completed ICP', async () => {
+    const H = await import('../src/hunter.js');
+    expect(H.hasICP()).toBe(true);
+    expect(H.icp().offer).toMatch(/booking/i);
+    expect(H.icpSummary()).not.toMatch(/No targeting set up/);
+  });
+
+  it('a brief missing offer/idealClient/area is not a completed ICP, and icpSummary says so', async () => {
+    const H = await import('../src/hunter.js');
+    const saved = { ...H.icp() };
+    await H.saveICP({ offer: '', idealClient: '', area: '' });
+    expect(H.hasICP()).toBe(false);
+    expect(H.icpSummary()).toBe('No targeting set up yet.');
+    await H.saveICP(saved); // restore for later tests
+    expect(H.hasICP()).toBe(true);
+  });
+
+  it('an old-style brief with no industries/exclusions at all does not crash icpSummary (backward compatibility)', async () => {
+    const H = await import('../src/hunter.js');
+    const saved = { ...H.icp() };
+    await H.saveICP({ offer: 'Old offer', idealClient: 'Old client', area: 'Old area', industries: undefined, exclusions: undefined });
+    expect(() => H.icpSummary()).not.toThrow();
+    expect(H.icp().industries).toEqual([]); // sanitizeBrief coerces a missing/invalid list to []
+    await H.saveICP(saved);
+  });
+});
+
+describe('Dashboard: "Your targeting" card', () => {
+  it('shows the active ICP summary with an Edit link when one is set', async () => {
+    const { go } = await import('../src/router.js');
+    go('dashboard');
+    expect($('#v-dashboard').textContent).toMatch(/Your targeting/);
+    expect($('[data-action="go"][data-id="hunter"]')).not.toBeNull();
+  });
+
+  it('shows a setup prompt instead when no ICP is set', async () => {
+    const { go } = await import('../src/router.js');
+    const H = await import('../src/hunter.js');
+    const saved = { ...H.icp() };
+    await H.saveICP({ offer: '', idealClient: '', area: '' });
+    go('dashboard');
+    expect($('[data-action="go-onboarding"]')).not.toBeNull();
+    await H.saveICP(saved);
+    go('dashboard');
+  });
+});
+
+describe('Guided ICP onboarding wizard', () => {
+  it('starts at the welcome step and Skip goes straight to the dashboard without changing the brief', async () => {
+    const H = await import('../src/hunter.js');
+    const O = await import('../src/onboarding.js');
+    const before = { ...H.icp() };
+    O.startOnboarding();
+    expect(S.state.view).toBe('onboarding');
+    expect($('#v-onboarding').textContent).toMatch(/ideal customer profile/i);
+    $('[data-action="ob-skip"]').click();
+    expect(S.state.view).toBe('dashboard');
+    expect(H.icp().offer).toBe(before.offer);
+  });
+
+  it('picking a template pre-fills the core-details step, which is then editable', async () => {
+    const O = await import('../src/onboarding.js');
+    O.startOnboarding();
+    $('[data-action="ob-next"]').click(); // welcome -> templates
+    expect($('#v-onboarding').textContent).toMatch(/Start from a template/);
+    $('[data-action="ob-pick"][data-id="webdesign"]').click(); // templates -> core details, pre-filled
+    expect($('#ob-offer').value).toMatch(/mobile-friendly/i);
+    expect($('#ob-customertype').value).toMatch(/web design/i);
+    $('#ob-offer').value = 'My own offer text';
+    $('[data-action="ob-next"]').click(); // core -> signals
+    $('[data-action="ob-next"]').click(); // signals -> review
+    expect($('#v-onboarding').textContent).toContain('My own offer text');
+  });
+
+  it('finishing the wizard persists the draft into the brief and returns to the dashboard', async () => {
+    const H = await import('../src/hunter.js');
+    const O = await import('../src/onboarding.js');
+    O.startOnboarding();
+    $('[data-action="ob-next"]').click();
+    $('[data-action="ob-pick"][data-id="blank"]').click();
+    $('#ob-offer').value = 'Finish test offer';
+    $('#ob-idealclient').value = 'Finish test client';
+    $('#ob-area').value = 'Finish test area';
+    $('#ob-industries').value = 'Dental\nHair salons';
+    $('[data-action="ob-next"]').click(); // core -> signals
+    $('#ob-exclusions').value = 'Franchise\n';
+    $('[data-action="ob-next"]').click(); // signals -> review
+    expect($('#v-onboarding').textContent).toContain('Finish test offer');
+    $('[data-action="ob-finish"]').click();
+    await settle();
+    expect(S.state.view).toBe('dashboard');
+    expect(H.icp().offer).toBe('Finish test offer');
+    expect(H.icp().industries).toEqual(['Dental', 'Hair salons']);
+    expect(H.icp().exclusions).toEqual(['Franchise']);
+    expect(H.hasICP()).toBe(true);
+  });
+
+  it('"Save & finish later" persists what\'s filled in so far and leaves for the Hunter view', async () => {
+    const H = await import('../src/hunter.js');
+    const O = await import('../src/onboarding.js');
+    O.startOnboarding();
+    $('[data-action="ob-next"]').click();
+    $('[data-action="ob-pick"][data-id="blank"]').click();
+    $('#ob-offer').value = 'Partial save test';
+    $('[data-action="ob-save-exit"]').click();
+    await settle();
+    expect(S.state.view).toBe('hunter');
+    expect(H.icp().offer).toBe('Partial save test');
+  });
+
+  it('revisiting onboarding (the Hunter view\'s "Guided setup" link) starts from the currently saved brief', async () => {
+    const { go } = await import('../src/router.js');
+    const H = await import('../src/hunter.js');
+    const O = await import('../src/onboarding.js');
+    await H.saveICP({ offer: 'Revisit offer', idealClient: 'Revisit client', area: 'Revisit area' });
+    go('hunter');
+    $('[data-action="start-onboarding"]').click();
+    expect(S.state.view).toBe('onboarding');
+    $('[data-action="ob-next"]').click();
+    $('[data-action="ob-pick"][data-id="blank"]').click();
+    expect($('#ob-offer').value).toBe('Revisit offer');
+  });
+});
+
+describe('Lead Finder: ICP integration', () => {
+  it('filterExcluded drops a business whose name or category matches an exclusion keyword, case-insensitively', async () => {
+    const F = await import('../src/finder.js');
+    const list = [{ name: 'Acme Franchise Dental', cat: 'Dental' }, { name: 'Acme Dental', cat: 'Dental' }, { name: 'Spa Co', cat: 'SPA & Wellness' }];
+    expect(F.filterExcluded(list, ['franchise']).map((b) => b.name)).toEqual(['Acme Dental', 'Spa Co']);
+    expect(F.filterExcluded(list, ['spa']).map((b) => b.name)).toEqual(['Acme Franchise Dental', 'Acme Dental']);
+    expect(F.filterExcluded(list, [])).toEqual(list);
+    expect(F.filterExcluded(list, undefined)).toEqual(list);
+  });
+
+  it('the Finder view pre-fills the area box from the active ICP and shows a targeting banner', async () => {
+    const { go } = await import('../src/router.js');
+    const H = await import('../src/hunter.js');
+    const saved = { ...H.icp() };
+    await H.saveICP({ offer: 'x', idealClient: 'y', area: 'Finder ICP Area' });
+    go('finder');
+    expect($('#farea').value).toBe('Finder ICP Area');
+    expect($('#v-finder').textContent).toMatch(/Targeting:/);
+    await H.saveICP(saved);
+  });
+
+  it('shows a setup prompt in the Finder banner when no ICP is set, with a link back to the Hunter view', async () => {
+    const { go } = await import('../src/router.js');
+    const H = await import('../src/hunter.js');
+    const saved = { ...H.icp() };
+    await H.saveICP({ offer: '', idealClient: '', area: '' });
+    go('finder');
+    expect($('[data-action="open-hunter"]')).not.toBeNull();
+    $('[data-action="open-hunter"]').click();
+    expect(S.state.view).toBe('hunter');
+    await H.saveICP(saved);
+  });
+});
+
+/* ---- Phase 5.1: existing-user compatibility, dismissible review prompt, dismissal persistence ---- */
+// Each test resets to a known "legacy, unreviewed, not dismissed" brief first — other describe
+// blocks in this file mutate the shared demo brief and don't always restore icpReviewed/
+// icpPromptDismissedAt, so this must not assume anything about ambient state left by earlier tests.
+describe('Phase 5.1: legacy-ICP review prompt', () => {
+  const legacyBrief = { offer: 'Legacy offer', idealClient: 'Legacy client', area: 'Legacy area', icpReviewed: false, icpPromptDismissedAt: null };
+  const asLegacy = async (H, extra = {}) => { await H.saveICP({ ...legacyBrief, ...extra }); };
+
+  it('a legacy brief (hasICP true, never reviewed) is NOT redirected into a blocking wizard, but the Dashboard offers a dismissible review prompt', async () => {
+    const { go } = await import('../src/router.js');
+    const H = await import('../src/hunter.js');
+    await asLegacy(H);
+    expect(H.hasICP()).toBe(true); // offer/idealClient/area alone already make it "legacy complete"
+    expect(H.icpReviewed()).toBe(false); // but it was never run through the guided wizard
+    go('dashboard');
+    expect(S.state.view).toBe('dashboard'); // not redirected to 'onboarding' — never blocking for an existing user
+    expect($('#v-dashboard').textContent).toMatch(/hasn't been reviewed with the guided setup/);
+    expect(document.querySelector('[data-action="go-onboarding"]')).not.toBeNull();
+    expect(document.querySelector('[data-action="dismiss-icp-prompt"]')).not.toBeNull();
+  });
+
+  it('opening guided setup from the review prompt does not change the saved brief until the user saves', async () => {
+    const { go } = await import('../src/router.js');
+    const H = await import('../src/hunter.js');
+    await asLegacy(H);
+    const before = { ...H.icp() };
+    go('dashboard');
+    $('[data-action="go-onboarding"]').click();
+    expect(S.state.view).toBe('onboarding');
+    expect(H.icp()).toEqual(before); // nothing persisted just by opening it
+    $('[data-action="ob-next"]').click();
+    $('[data-action="ob-pick"][data-id="blank"]').click();
+    expect($('#ob-offer').value).toBe(before.offer); // pre-filled from the EXISTING brief, not blank
+    expect(H.icp()).toEqual(before); // still untouched — only Finish/Save&exit persist anything
+  });
+
+  it('dismissing the prompt hides it and the dismissal survives a re-render (does not reappear)', async () => {
+    const { go } = await import('../src/router.js');
+    const H = await import('../src/hunter.js');
+    await asLegacy(H);
+    expect(H.icpPromptDismissed()).toBe(false);
+    go('dashboard');
+    expect(document.querySelector('[data-action="dismiss-icp-prompt"]')).not.toBeNull();
+    $('[data-action="dismiss-icp-prompt"]').click();
+    expect(H.icpPromptDismissed()).toBe(true);
+    expect(document.querySelector('[data-action="dismiss-icp-prompt"]')).toBeNull();
+    go('crm'); go('dashboard'); // navigate away and back
+    expect(document.querySelector('[data-action="dismiss-icp-prompt"]')).toBeNull(); // still dismissed
+  });
+
+  it('finishing the guided wizard marks the ICP as reviewed, which also hides the prompt (independent of dismissal)', async () => {
+    const { go } = await import('../src/router.js');
+    const H = await import('../src/hunter.js');
+    const O = await import('../src/onboarding.js');
+    await asLegacy(H);
+    go('dashboard');
+    expect(document.querySelector('[data-action="dismiss-icp-prompt"]')).not.toBeNull();
+    O.startOnboarding();
+    $('[data-action="ob-next"]').click();
+    $('[data-action="ob-pick"][data-id="blank"]').click();
+    $('[data-action="ob-next"]').click();
+    $('[data-action="ob-next"]').click();
+    $('[data-action="ob-finish"]').click();
+    await settle();
+    expect(H.icpReviewed()).toBe(true);
+    go('dashboard');
+    expect(document.querySelector('[data-action="dismiss-icp-prompt"]')).toBeNull();
+  });
+
+  it('a brief with no optional ICP fields at all still works end to end through the wizard and the prompt logic', async () => {
+    const { go } = await import('../src/router.js');
+    const H = await import('../src/hunter.js');
+    await asLegacy(H, { industries: undefined, exclusions: undefined, customerType: undefined });
+    expect(H.hasICP()).toBe(true);
+    expect(() => H.icpSummary()).not.toThrow();
+    go('dashboard');
+    expect(document.querySelector('[data-action="dismiss-icp-prompt"]')).not.toBeNull();
+  });
+});
+
+describe('Phase 5.1: Finder/Hunter exclusion consistency', () => {
+  it('Finder and Hunter normalize exclusion keywords the same way (lowercase, trimmed) and agree on a plain case', async () => {
+    const F = await import('../src/finder.js');
+    const list = [{ name: 'Acme FRANCHISE Dental', cat: 'Dental' }, { name: 'Acme Dental', cat: 'Dental' }];
+    expect(F.filterExcluded(list, ['  Franchise  ']).map((b) => b.name)).toEqual(['Acme Dental']);
+  });
+
+  it('an empty or missing exclusion list leaves the Finder\'s result list untouched', async () => {
+    const F = await import('../src/finder.js');
+    const list = [{ name: 'Acme Dental', cat: 'Dental' }];
+    expect(F.filterExcluded(list, [])).toBe(list);
+    expect(F.filterExcluded(list, undefined)).toBe(list);
+    expect(F.filterExcluded(list, null)).toBe(list);
+  });
+});

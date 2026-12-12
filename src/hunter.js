@@ -14,14 +14,27 @@ import {delegate} from './actions.js';
 import {DEMO} from './demo/flag.js';
 import {suppressionForContact} from './compliance.js';
 import {REASONS} from './suppress.js';
+import {startOnboarding} from './onboarding.js';
 
 /* ---- brief (saved in Supabase, editable per hunt) ---- */
+// Phase 5 — Universal ICP: the brief is also the ICP. offer/idealClient/area have always been the
+// minimum targeting info a hunt needs (requireBrief on the server); everything below is optional
+// and widens that into the full ICP model (customer type, target industries/size, problems to look
+// for, buying signals, exclusions, minimum evidence, free-text custom instructions) — one jsonb
+// blob, one owner-scoped row, read by both the Hunter pipeline (server/hunter.js's briefText())
+// and the Finder (icp()/icpExclusions() below), so there is nothing new to migrate or duplicate.
 const DEFAULT_BRIEF={
   offer:'Booking-ready websites plus review and follow-up automation for local businesses',
   price:'',
   idealClient:'Local businesses of any type that rely on phone calls and bookings',
   area:'Toronto, ON',
   proof:'',
+  customerType:'',industries:[],targetSize:'',problems:'',signals:'',exclusions:[],minEvidence:'',customInstructions:'',
+  // Phase 5.1: distinguishes a brief that merely has the long-standing required fields (true for
+  // every pre-Phase-5 account, since those fields already existed) from one actually reviewed
+  // through the guided wizard. Never gates hasICP() — only whether the Dashboard's dismissible
+  // "review with guided setup" prompt shows. icpPromptDismissedAt makes that dismissal sticky.
+  icpReviewed:false,icpPromptDismissedAt:null,
   senderName:'',senderCompany:'',senderSite:'',senderCity:'', // your sign-off — saved with the brief (no built-in default)
   senderAddress:'',unsubscribe:'', // mailing address + unsubscribe email/link: appended to every generated message (server/compliance.js)
 };
@@ -36,11 +49,22 @@ const RESEARCH_MODES=[
 // Extra scout rounds allowed when too few leads survive the Teardown — mirrors server/researchModes.js.
 const EXTRA_ROUNDS={quick:0,standard:2,deep:2};
 
+// Defensive parsing of the ICP list fields, same reasoning as src/settings.js's parseSearchTypes/
+// parseAreas: whatever is stored (an old brief with no ICP fields at all, or something malformed)
+// comes back as a clean, bounded array rather than failing.
+const MAX_LIST=20,MAX_ITEM_LEN=80;
+function parseList(v){
+  return (Array.isArray(v)?v:[]).filter(x=>typeof x==='string'&&x.trim()).map(x=>x.trim().slice(0,MAX_ITEM_LEN)).slice(0,MAX_LIST);
+}
+function sanitizeBrief(b){
+  return {...b,industries:parseList(b.industries),exclusions:parseList(b.exclusions)};
+}
+
 export async function loadHunterBrief(){
   try{
     const {data,error}=await sb.from('hunter_settings').select('brief').eq('id','default').maybeSingle();
     if(error)throw error;
-    if(data&&data.brief)H.brief={...DEFAULT_BRIEF,...data.brief};
+    if(data&&data.brief)H.brief=sanitizeBrief({...DEFAULT_BRIEF,...data.brief});
   }catch(err){
     // Table not created yet (migration not applied) — the hunter still works with the defaults.
     console.warn('[hunter] could not load saved brief:',err.message);
@@ -49,18 +73,55 @@ export async function loadHunterBrief(){
 // Who outreach emails are from — comes from the saved brief (see server/generateEmail.js).
 export const hunterSender=()=>({name:H.brief.senderName,company:H.brief.senderCompany,site:H.brief.senderSite,city:H.brief.senderCity,address:H.brief.senderAddress,unsubscribe:H.brief.unsubscribe});
 
+/* ---- Universal ICP: read-only access for other views (Finder, Dashboard, onboarding) ---- */
+export const icp=()=>H.brief; // the brief IS the ICP — see the header comment on DEFAULT_BRIEF
+// The practical minimum to run a hunt (requireBrief on the server) doubles as "has this user set
+// up an ICP at all" — an existing saved brief (pre-Phase-5) already satisfies it, so nobody is
+// re-prompted to onboard just because new, optional fields were added.
+export const hasICP=()=>!!(H.brief.offer&&H.brief.offer.trim()&&H.brief.idealClient&&H.brief.idealClient.trim()&&H.brief.area&&H.brief.area.trim());
+export const icpExclusions=()=>H.brief.exclusions||[];
+// Plain text, not HTML — callers must esc() this before putting it in innerHTML, same as every
+// other DB-derived string in this app.
+export function icpSummary(){
+  const b=H.brief;
+  if(!hasICP())return 'No targeting set up yet.';
+  const parts=[b.customerType,b.offer,b.idealClient?'for '+b.idealClient:'','in '+b.area];
+  let s=parts.filter(Boolean).join(' · ');
+  if(b.industries&&b.industries.length)s+=' · '+b.industries.length+' target industr'+(b.industries.length===1?'y':'ies');
+  if(b.exclusions&&b.exclusions.length)s+=' · '+b.exclusions.length+' exclusion'+(b.exclusions.length===1?'':'s');
+  return s;
+}
+export function applyICP(fields){ H.brief=sanitizeBrief({...H.brief,...fields}); }
+
 const FIELDS={offer:'hb-offer',price:'hb-price',idealClient:'hb-ideal',area:'hb-area',proof:'hb-proof',
+  customerType:'hb-customertype',targetSize:'hb-size',problems:'hb-problems',signals:'hb-signals',minEvidence:'hb-minevidence',customInstructions:'hb-custom',
   senderName:'hb-name',senderCompany:'hb-company',senderSite:'hb-site',senderCity:'hb-city',senderAddress:'hb-address',unsubscribe:'hb-unsub'};
+const LIST_FIELDS={industries:'hb-industries',exclusions:'hb-exclusions'}; // one item per line, like Settings' area textarea
 function readBrief(){
   const b={...H.brief};
   Object.entries(FIELDS).forEach(([k,id])=>{const el=document.getElementById(id);if(el)b[k]=el.value.trim();});
+  Object.entries(LIST_FIELDS).forEach(([k,id])=>{const el=document.getElementById(id);if(el)b[k]=parseList(el.value.split('\n'));});
   return b;
 }
-export async function saveHunterBrief(){
-  const brief=readBrief(); H.brief=brief;
+async function persistBrief(brief){
   const {error}=await sb.from('hunter_settings').upsert({id:'default',brief,updated_at:new Date().toISOString()});
   if(error)dbError('Could not save the brief — '+error.message+' (has the client_hunter migration been applied?)');
-  else{const b=$('#hb-saved');if(b){b.textContent='Saved ✓';setTimeout(()=>{if(b)b.textContent='';},2500);}}
+  return !error;
+}
+// For the onboarding wizard (src/onboarding.js), which has its own form fields and should not read
+// the Hunter view's DOM — updates H.brief in memory and persists it the same way saveHunterBrief does.
+export async function saveICP(fields){ applyICP(fields); return persistBrief(H.brief); }
+
+// A legacy brief (hasICP() true purely from pre-existing offer/idealClient/area) vs. one actually
+// reviewed through the guided wizard — see the DEFAULT_BRIEF comment above. Drives the Dashboard's
+// dismissible "review with guided setup" prompt; never affects hasICP() or any Hunter/Finder behavior.
+export const icpReviewed=()=>!!H.brief.icpReviewed;
+export const icpPromptDismissed=()=>!!H.brief.icpPromptDismissedAt;
+export async function dismissICPPrompt(){ applyICP({icpPromptDismissedAt:new Date().toISOString()}); return persistBrief(H.brief); }
+export async function saveHunterBrief(){
+  const brief=sanitizeBrief(readBrief()); H.brief=brief;
+  const ok=await persistBrief(brief);
+  if(ok){const b=$('#hb-saved');if(b){b.textContent='Saved ✓';setTimeout(()=>{if(b)b.textContent='';},2500);}}
 }
 
 /* ---- team ---- */
@@ -420,9 +481,10 @@ export function copyHunterMessage(i){
 export function renderHunter(){
   const b=H.brief;
   const inp=(id,label,val,ph,wide)=>`<div style="flex:${wide?'2 1 320px':'1 1 200px'};min-width:0"><div class="flbl">${label}</div><input id="${id}" value="${escAttr(val)}" placeholder="${escAttr(ph||'')}" class="hinput"></div>`;
+  const txt=(id,label,val,ph,hint)=>`<div style="flex:1 1 280px;min-width:0"><div class="flbl">${label}</div><textarea id="${id}" rows="3" placeholder="${escAttr(ph||'')}" class="hinput" style="resize:vertical">${esc(val)}</textarea>${hint?`<div style="color:var(--dim);font-size:11px;margin-top:3px">${hint}</div>`:''}</div>`;
   $('#v-hunter').innerHTML=`<div class="viewhead"><div><div class="t">Client Hunter</div><div class="s">12 Claudes find your next paying client — 8 scouts search the live web, a Teardown critic removes weak leads, 3 judges score the rest, then all 12 vote in secret. Drafts only: nothing is ever sent.</div></div></div>
     <div class="card" style="margin-bottom:16px">
-      <h3>The brief <span class="link" data-action="save-brief">Save as default</span></h3>
+      <h3>The brief <span class="link" data-action="save-brief">Save as default</span> <span class="link" data-action="start-onboarding" style="margin-left:10px">Guided setup</span></h3>
       <div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:12px">
         ${inp('hb-offer','What you sell',b.offer,'In plain words',true)}${inp('hb-price','Rough price range',b.price,'e.g. $1,500–$4,000 per project')}
       </div>
@@ -432,6 +494,13 @@ export function renderHunter(){
       <div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:12px">
         ${inp('hb-proof','Proof (optional)',b.proof,'One past result or example of your work',true)}
       </div>
+      <details style="margin-bottom:14px"><summary style="cursor:pointer;color:var(--muted);font-size:12.5px">Targeting (ICP) — optional, sharpens who the Hunter and Finder look for</summary>
+        <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:10px">${inp('hb-customertype','Your business type',b.customerType,'e.g. Web design agency, marketing agency, local business')}${inp('hb-size','Target business size',b.targetSize,'e.g. 1–20 staff, independent, no chains')}</div>
+        <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:12px">${txt('hb-industries','Target industries (one per line)',(b.industries||[]).join('\n'),'Dental\nHair salons')}${txt('hb-exclusions','Exclude (one per line)',(b.exclusions||[]).join('\n'),'Franchises\nAlready has an agency')}</div>
+        <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:12px">${txt('hb-problems','Problems/opportunities to look for',b.problems,'What kind of gap or signal matters most to you')}${txt('hb-signals','Positive buying signals',b.signals,'What tells you they are ready to buy now')}</div>
+        <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:12px">${txt('hb-minevidence','Minimum evidence expected',b.minEvidence,'How sure the Teardown should be before trusting a lead')}${txt('hb-custom','Custom targeting instructions (optional)',b.customInstructions,'Anything else to steer the search')}</div>
+        <div style="color:var(--dim);font-size:11px;margin-top:4px">These never override the proof, evidence and safety rules every stage already enforces — see CLAUDE.md.</div>
+      </details>
       <details style="margin-bottom:14px"${(!b.senderName||!b.senderCompany||!b.senderAddress||!b.unsubscribe)?' open':''}><summary style="cursor:pointer;color:var(--muted);font-size:12.5px">Who messages and emails are written as</summary>
         <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:10px">${inp('hb-name','Your name',b.senderName)}${inp('hb-company','Business name',b.senderCompany)}${inp('hb-site','Website',b.senderSite)}${inp('hb-city','City',b.senderCity)}</div>
         <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:12px">${inp('hb-address','Mailing address',b.senderAddress,'Street, city, province, postal code',true)}${inp('hb-unsub','Unsubscribe email or link',b.unsubscribe,'you@yourdomain.com or https://…',true)}</div>
@@ -538,6 +607,7 @@ function renderRemoved(r){
 
 delegate($('#v-hunter'),{
   'save-brief':()=>saveHunterBrief(),
+  'start-onboarding':()=>startOnboarding(),
   'hunt-mode':({id})=>{H.mode=id;paintModePicker();},
   'start-hunt':()=>startHunt(),
   'stop-hunt':()=>stopHunt(),

@@ -35,7 +35,7 @@ const loaded = loadFresh('server/hunter.js', {
   '@anthropic-ai/sdk': FakeAnthropic,
   'server/safeFetch.js': { safeFetch: (...a) => fakeSafeFetch(...a) },
 });
-const { runHuntStage, SCOUTS, internals: { normUrl, clip } } = loaded.mod;
+const { runHuntStage, SCOUTS, internals: { normUrl, clip, briefText, excludedByICP, normalizeICP } } = loaded.mod;
 afterAll(() => loaded.restore());
 
 beforeEach(() => {
@@ -189,6 +189,201 @@ describe('scout stage', () => {
   it('exposes 8 scouts with unique ids', () => {
     expect(SCOUTS).toHaveLength(8);
     expect(new Set(SCOUTS.map((s) => s.id)).size).toBe(8);
+  });
+});
+
+/* ============================================================================================ */
+
+describe('Universal ICP (Phase 5) — briefText and the exclusion filter', () => {
+  const goodLead = (over = {}) => ({
+    name: 'Maple Dental', link: 'https://maple.test/', need: 'Needs online booking, patients complain on Facebook',
+    contact: 'https://maple.test/contact',
+    proof: [{ url: 'https://news.test/maple-opens', shows: 'Opened last week', date: '2026-11-28' }],
+    ...over,
+  });
+
+  it('briefText always includes the original required fields', () => {
+    const text = briefText(brief);
+    expect(text).toContain('Booking websites for local clinics');
+    expect(text).toContain('Dental clinics');
+    expect(text).toContain('Toronto');
+  });
+
+  it('briefText omits every optional ICP line when none are set, so stage prompts stay compact', () => {
+    const text = briefText(brief);
+    expect(text).not.toContain('Target industries');
+    expect(text).not.toContain('EXCLUDE');
+    expect(text).not.toContain('business type');
+    expect(text).not.toContain('Custom targeting instructions');
+  });
+
+  it('briefText includes each optional ICP field only when the brief sets it', () => {
+    const text = briefText({
+      ...brief, customerType: 'Web design agency', industries: ['Dental', 'Hair salons'], targetSize: '1-20 staff',
+      problems: 'No booking page', signals: 'Recently opened', exclusions: ['Franchise'], minEvidence: 'A dated public complaint',
+      customInstructions: 'Prefer clinics over spas',
+    });
+    expect(text).toContain('Web design agency');
+    expect(text).toContain('Dental; Hair salons');
+    expect(text).toContain('1-20 staff');
+    expect(text).toContain('No booking page');
+    expect(text).toContain('Recently opened');
+    expect(text).toContain('EXCLUDE');
+    expect(text).toContain('Franchise');
+    expect(text).toContain('A dated public complaint');
+    expect(text).toContain('Prefer clinics over spas');
+  });
+
+  it('briefText bounds a long industries/exclusions list rather than inlining it all', () => {
+    const many = Array.from({ length: 30 }, (_, i) => `Industry ${i}`);
+    const text = briefText({ ...brief, industries: many });
+    const count = (text.match(/Industry \d+/g) || []).length;
+    expect(count).toBeLessThanOrEqual(15);
+  });
+
+  it('excludedByICP matches a keyword case-insensitively against the lead name or need', () => {
+    expect(excludedByICP({ name: 'Acme Franchise Dental', need: 'wants a site' }, { exclusions: ['franchise'] })).toBe(true);
+    expect(excludedByICP({ name: 'Acme Dental', need: 'already has an AGENCY' }, { exclusions: ['Agency'] })).toBe(true);
+    expect(excludedByICP({ name: 'Acme Dental', need: 'wants a site' }, { exclusions: ['franchise'] })).toBe(false);
+    expect(excludedByICP({ name: 'Acme Dental', need: 'wants a site' }, { exclusions: [] })).toBe(false);
+    expect(excludedByICP({ name: 'Acme Dental', need: 'wants a site' }, {})).toBe(false);
+  });
+
+  it('scoutStage drops a lead matching an ICP exclusion in code, not just in the prompt', async () => {
+    const seen = ['https://news.test/maple-opens'];
+    const excludingBrief = { ...brief, exclusions: ['franchise'] };
+    script = [reply([searchResult(...seen), toolUse('submit_leads', { leads: [goodLead({ name: 'Maple Dental Franchise' })] })])];
+    const out = await runHuntStage({ stage: 'scout', brief: excludingBrief, scoutId: 1 });
+    expect(out.leads).toEqual([]);
+    expect(out.dropped).toBe(1);
+  });
+
+  it('scoutStage keeps a lead that does not match any exclusion', async () => {
+    const seen = ['https://news.test/maple-opens'];
+    const excludingBrief = { ...brief, exclusions: ['franchise'] };
+    script = [reply([searchResult(...seen), toolUse('submit_leads', { leads: [goodLead()] })])];
+    const out = await runHuntStage({ stage: 'scout', brief: excludingBrief, scoutId: 1 });
+    expect(out.leads).toHaveLength(1);
+  });
+
+  it('a brief with no exclusions at all behaves exactly as before (backward compatible)', async () => {
+    const seen = ['https://news.test/maple-opens'];
+    script = [reply([searchResult(...seen), toolUse('submit_leads', { leads: [goodLead()] })])];
+    const out = await runHuntStage({ stage: 'scout', brief, scoutId: 1 }); // `brief` has no ICP fields at all
+    expect(out.leads).toHaveLength(1);
+    expect(out.dropped).toBe(0);
+  });
+});
+
+/* ============================================================================================ */
+
+const goodLead = (over = {}) => ({
+  name: 'Maple Dental', link: 'https://maple.test/', need: 'Needs online booking, patients complain on Facebook',
+  contact: 'https://maple.test/contact',
+  proof: [{ url: 'https://news.test/maple-opens', shows: 'Opened last week', date: '2026-11-28' }],
+  ...over,
+});
+
+describe('Phase 5.1 — normalizeICP (server-side ICP validation)', () => {
+  it('a well-formed ICP passes through unchanged (within its bounds)', () => {
+    const out = normalizeICP({ offer: 'x', idealClient: 'y', area: 'z', customerType: 'Agency', industries: ['Dental', 'Spa'], exclusions: ['Franchise'] });
+    expect(out).toMatchObject({ offer: 'x', idealClient: 'y', area: 'z', customerType: 'Agency', industries: ['Dental', 'Spa'], exclusions: ['Franchise'] });
+  });
+
+  it.each([undefined, null, 'a string', 42, true, [1, 2, 3]])('a malformed top-level brief (%j) normalizes to an all-empty, safe shape instead of throwing', (bad) => {
+    expect(() => normalizeICP(bad)).not.toThrow();
+    const out = normalizeICP(bad);
+    expect(out.offer).toBe('');
+    expect(out.industries).toEqual([]);
+    expect(out.exclusions).toEqual([]);
+  });
+
+  it('coerces a wrong-typed string field instead of throwing (never trusts the client\'s types)', () => {
+    expect(() => normalizeICP({ offer: 12345, customInstructions: { nested: 'object' }, problems: ['array', 'not', 'string'] })).not.toThrow();
+    const out = normalizeICP({ offer: 12345, customInstructions: { nested: 'object' } });
+    expect(typeof out.offer).toBe('string');
+    expect(typeof out.customInstructions).toBe('string');
+  });
+
+  it('clips every ICP string field to its own fixed maximum length', () => {
+    const long = 'x'.repeat(5000);
+    const out = normalizeICP({ offer: long, customerType: long, targetSize: long, problems: long, signals: long, minEvidence: long, customInstructions: long });
+    expect(out.offer.length).toBe(600);
+    expect(out.customerType.length).toBe(120);
+    expect(out.targetSize.length).toBe(200);
+    expect(out.problems.length).toBe(400);
+    expect(out.signals.length).toBe(400);
+    expect(out.minEvidence.length).toBe(300);
+    expect(out.customInstructions.length).toBe(500); // the field most likely to be used for prompt injection — kept shortest
+  });
+
+  it('a non-array industries/exclusions value becomes an empty array, not an error', () => {
+    for (const bad of ['not an array', 42, { a: 1 }, null, undefined]) {
+      const out = normalizeICP({ industries: bad, exclusions: bad });
+      expect(out.industries).toEqual([]);
+      expect(out.exclusions).toEqual([]);
+    }
+  });
+
+  it('caps the number of industries/exclusions entries and the length of each entry', () => {
+    const many = Array.from({ length: 50 }, (_, i) => `Industry number ${i} `.repeat(10));
+    const out = normalizeICP({ industries: many, exclusions: many });
+    expect(out.industries.length).toBeLessThanOrEqual(20);
+    expect(out.exclusions.length).toBeLessThanOrEqual(20);
+    expect(out.industries.every((x) => x.length <= 80)).toBe(true);
+  });
+
+  it('drops non-string/number entries from a list field and empty-string entries after trimming', () => {
+    const out = normalizeICP({ industries: ['Dental', '', '   ', null, undefined, { a: 1 }, 42, 'Spa'] });
+    expect(out.industries).toEqual(['Dental', '42', 'Spa']);
+  });
+
+  it('is applied by runHuntStage before every stage sees the brief, so a malformed brief sent straight to the API cannot blow up a stage', async () => {
+    const seen = ['https://news.test/maple-opens'];
+    script = [reply([searchResult(...seen), toolUse('submit_leads', { leads: [goodLead()] })])];
+    const weirdBrief = { offer: 'Booking websites for local clinics', idealClient: 'Dental clinics', area: 'Toronto', industries: 'not an array', exclusions: { weird: true }, customInstructions: 'x'.repeat(10000) };
+    const out = await runHuntStage({ stage: 'scout', brief: weirdBrief, scoutId: 1 });
+    expect(out.leads).toHaveLength(1); // ran fine — the malformed fields were normalized away, not fatal
+  });
+
+  it('a brief with no exclusions/industries fields at all (the pre-Phase-5 shape) still runs exactly as before', async () => {
+    const seen = ['https://news.test/maple-opens'];
+    script = [reply([searchResult(...seen), toolUse('submit_leads', { leads: [goodLead()] })])];
+    const out = await runHuntStage({ stage: 'scout', brief: { offer: 'x', idealClient: 'y', area: 'z' }, scoutId: 1 });
+    expect(out.leads).toHaveLength(1);
+    expect(out.dropped).toBe(0);
+  });
+});
+
+describe('Phase 5.1 — exclusion coverage across retries', () => {
+  it('an exclusion applies identically across repeated scout calls (simulating the extra-round retry loop)', async () => {
+    const excludingBrief = { ...brief, exclusions: ['franchise'] };
+    const seen = ['https://news.test/maple-opens'];
+    script = [
+      reply([searchResult(...seen), toolUse('submit_leads', { leads: [goodLead({ name: 'Maple Dental Franchise' })] })]),
+      reply([searchResult(...seen), toolUse('submit_leads', { leads: [goodLead({ name: 'Maple Dental Franchise', link: 'https://maple2.test/' })] })]),
+    ];
+    const round0 = await runHuntStage({ stage: 'scout', brief: excludingBrief, scoutId: 1 });
+    const round1 = await runHuntStage({ stage: 'scout', brief: excludingBrief, scoutId: 1 });
+    expect(round0.leads).toEqual([]);
+    expect(round1.leads).toEqual([]);
+    expect(round0.dropped).toBe(1);
+    expect(round1.dropped).toBe(1);
+  });
+
+  it('an empty exclusion list never drops a lead (preserves pre-exclusion behavior)', async () => {
+    const seen = ['https://news.test/maple-opens'];
+    for (const emptyExclusions of [[], undefined, null]) {
+      script = [reply([searchResult(...seen), toolUse('submit_leads', { leads: [goodLead()] })])];
+      const out = await runHuntStage({ stage: 'scout', brief: { ...brief, exclusions: emptyExclusions }, scoutId: 1 });
+      expect(out.leads).toHaveLength(1);
+    }
+  });
+
+  it('excludedByICP only matches a whole keyword substring, minimizing accidental false positives on unrelated short words', () => {
+    expect(excludedByICP({ name: 'Spa Co', need: 'wants a site' }, { exclusions: ['spa'] })).toBe(true); // intended match
+    expect(excludedByICP({ name: 'Spacecraft Dental', need: 'wants a site' }, { exclusions: ['spa'] })).toBe(true); // accepted limitation: substring, not word-boundary — documented, not "fixed" with fuzzy matching per the brief's restriction
+    expect(excludedByICP({ name: 'Acme Dental', need: 'wants a site' }, { exclusions: ['dentist'] })).toBe(false); // does NOT over-match a related but different word
   });
 });
 

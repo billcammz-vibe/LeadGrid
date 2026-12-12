@@ -361,4 +361,189 @@ drift), `npm run build` succeeds (399 modules). All four required checks (`test`
 
 ---
 
-*This plan is an audit-stage estimate based on static code inspection, not a committed schedule. Phases 1, 2, 3 and 4 have been implemented as described above. Await explicit approval before starting Phase 5.*
+## Phase 5 — Universal ICP Onboarding (implemented)
+
+**Audit findings:** `hunter_settings.brief` (one owner-scoped jsonb row, loaded unconditionally at
+startup, read by every single Client Hunter stage via `briefText()`) was already, in miniature,
+exactly the ICP this phase asked for: `offer` ("what you sell"), `idealClient`, `area`, `proof`.
+`workspace_settings` holds Finder's own configuration (business-type search terms, area
+suggestions, gap weights) — a different concern (which searches to run) from the ICP (who you're
+trying to reach), and already per-owner. No onboarding flow of any kind existed; the Hunter view's
+brief form was the only way to set targeting, and nothing connected it to the Finder at all.
+
+**ICP data model and why it fits:** rather than a new table, the existing `brief` jsonb gained
+eight optional keys — `customerType`, `industries` (array), `targetSize`, `problems`, `signals`,
+`exclusions` (array), `minEvidence`, `customInstructions` — alongside its original `offer`/
+`idealClient`/`area`/`proof`/sender fields. **No migration was written**: `hunter_settings.brief`
+is already an unconstrained `jsonb` column (`create table ... brief jsonb not null default '{}'`),
+so a new client-supplied key needs no schema change, the same reason `tasks`/`leads`/every other
+jsonb column in this app can grow new fields without one. `offer`/`idealClient`/`area` remain the
+practical minimum (the server's `requireBrief` already demanded them to run a hunt); their presence
+now doubles as "has this user completed an ICP," so an account that already had a saved brief
+before this phase shipped is automatically treated as onboarded — no one is re-prompted, and no
+`onboarded` flag needed to be invented and migrated in. This is the one row, one owner, one
+consumer-of-many-views model the brief asked for: Hunter and Finder both read it from `src/hunter.js`
+(`icp()`/`hasICP()`/`icpSummary()`/`icpExclusions()`), nothing is duplicated into `workspace_settings`
+or anywhere else.
+
+**Onboarding experience** (`src/onboarding.js`, routed as a normal view, `go('onboarding')`): a
+5-step wizard — welcome (plain-language explanation) → template-or-scratch picker (web design,
+marketing/sales agency, local business, or start from scratch — all four fully editable, none
+forced) → core details (business type, offer, ideal client, area, target industries, target size)
+→ signals & exclusions (problems/opportunities, buying signals, exclusions, minimum evidence,
+custom instructions, proof) → review (every filled field shown back, nothing hidden). Every
+optional field can be left blank at any step; "Skip for now" on the welcome step and "Save & finish
+later" on the two editing steps both exit without forcing completion (the latter persists whatever
+is filled in so far). Shown automatically on first login when `hasICP()` is false
+(`src/main.js`); reachable again anytime via the "Guided setup" link in the Hunter view's brief
+card or the Dashboard's setup prompt — re-opening it starts from whatever is already saved, not
+from scratch. Visual language (`.card`/`.flbl`/`.btn`/`.hinput`) is entirely reused from the
+existing Hunter brief form; no new CSS classes were added, no existing screen was redesigned.
+
+**Hunter integration:** `server/hunter.js`'s `briefText()` — already the one place every stage's
+prompt pulls the brief from — gained the new optional lines, each included only when the user set
+it (so a brief with no ICP fields produces byte-for-byte the same prompt text as before this
+phase). This means scout, teardown, judge, vote, final, ruling and draft all received the ICP
+automatically, with zero per-stage wiring. Exclusions are additionally enforced in code
+(`excludedByICP()`, called from `scoutStage` right where contact/proof/phone-number checks already
+happen) — a lead whose name or stated need contains an exclusion keyword is dropped deterministically,
+not left to the model's judgment, which is both cheaper (no extra Claude call) and more reliable
+than prompt text alone. The scout's `system` prompt also gained one line asking it to respect
+target industries/exclusions when searching. Research modes, the provenance check, the Teardown's
+independent page-fetch verification, and the 12-ballot/final-check process are all untouched.
+`customInstructions` and every other ICP field are clipped and only ever reach the `user` message
+(`briefText()`'s output), never the fixed `system` rules each stage already enforces — the existing
+system/user separation this pipeline already had is what keeps custom ICP text from being able to
+override proof, evidence or safety requirements, with no new enforcement code required.
+**`server/opportunityScore.js` was not touched** — it still only reads judge scores, proof and
+dispute status, so matching an ICP industry or template can never move the opportunity score.
+
+**Finder integration:** `src/finder.js` now pre-fills the Area box from `icp().area` (falling back
+to the old hardcoded default when no ICP is set — a user who never touches onboarding sees exactly
+the old behavior), shows a one-line "Targeting: …" banner with an Edit link (or a setup prompt if
+no ICP exists), and runs a new deterministic, non-AI filter (`filterExcluded()`) over the Places
+results — dropping any business whose name or category contains an exclusion keyword, before the
+existing phone/reviews/complaint filter runs. Every existing manual control (business-type box,
+area box, category/gap chips, sort) is unchanged.
+
+**Visibility:** the Dashboard gained a "Your targeting" card — `icpSummary()`'s plain-text summary
+plus an Edit link when an ICP exists, or a one-line setup prompt plus a "Set it up" button
+(launching the same wizard) when it doesn't. The wizard itself is not duplicated anywhere else;
+every other entry point links to this one editor or this one wizard.
+
+**RLS/security:** no change to RLS at all — `hunter_settings`'s existing owner-scoped policies
+(unchanged since Phase 0) already cover the new jsonb keys, since RLS operates on the row, not its
+contents. Verified by 9 new PGlite tests (`tests/icpSettings.test.js`) that insert ICP-shaped
+briefs as two different simulated users and confirm cross-owner select/update/delete are all
+blocked, that an upsert only ever touches the caller's own row, that an old-style brief with zero
+ICP fields still round-trips unchanged, and that the column stays genuinely schema-less (no
+constraint rejects an arbitrarily-shaped jsonb value). Client-side `sanitizeBrief()`/`parseList()`
+(mirroring `src/settings.js`'s existing defensive parsing of its own list fields) bound array
+length/item length and coerce anything malformed back to `[]`, so a corrupted or hand-edited row
+can't blow up the UI; server-side, `briefText()`'s `clip()`/`listText()` calls bound every field's
+length and the industries/exclusions list size before any of it reaches a paid Claude call —
+genuine server-side validation, independent of whatever the browser's onboarding form already did.
+
+**Files added:** `src/onboarding.js`, `tests/icpSettings.test.js`. **Files modified:**
+`server/hunter.js` (brief/ICP text + deterministic exclusion filter), `src/hunter.js` (ICP fields,
+getters, form section, `saveICP`), `src/finder.js` (pre-fill, banner, exclusion filter), `src/
+dashboard.js` ("Your targeting" card), `src/router.js` (the `onboarding` view), `src/main.js`
+(await the brief load, route new users into onboarding), `index.html` (the onboarding view
+section), `tests/hunter.test.js` (8 new tests), `tests/ui.test.js` (13 new tests). No migration
+file — see "ICP data model" above.
+
+**Tests added and results:** 30 new tests (8 server-side `briefText`/exclusion-filter tests in
+`tests/hunter.test.js`, 9 PGlite RLS/backward-compatibility tests in `tests/icpSettings.test.js`,
+13 jsdom tests in `tests/ui.test.js` covering the wizard's full flow — welcome/skip, template
+pre-fill then edit, finish-and-persist, save-and-exit-early, revisit-with-saved-state — plus
+Finder's exclusion filter and ICP banner, and the Dashboard's targeting card in both states). Full
+suite: `npm test` → **879/879 passing** (up from 849 pre-Phase-5), no existing test weakened, no
+real/paid AI calls anywhere in the new tests.
+
+**Build/lint/schema-check results:** `npm run lint` clean, `npm run schema:check` clean (14
+migrations, unchanged — confirming no migration was needed), `npm run build` succeeds (400
+modules). All four required checks pass together.
+
+**Remaining limitations:**
+- Exclusions are enforced in code only at the scout stage (where leads are first created); a lead
+  that slips past an imprecise exclusion keyword could still in principle survive to the Teardown,
+  though in practice the Teardown's own independent verification and the judges' fit scoring give
+  a second and third chance to catch an obvious mismatch.
+- `icpSummary()`'s one-line format is a reasonable default, not something a user can customize;
+  it's read-only display text, not a saved preference.
+- Industries/exclusions are free-text lists typed by the user, not matched against any controlled
+  vocabulary or Google Places category taxonomy — a typo in an exclusion keyword silently does
+  nothing (same class of limitation as any keyword-matching filter).
+- The brief's required-fields check (`hasICP()`) is a reasonable proxy for "onboarded" but is a
+  proxy — a user who fills in `offer`/`idealClient`/`area` with placeholder text is indistinguishable
+  from one who filled them in thoughtfully; there's no way to measure ICP quality, by design (that
+  would need either AI judgment this phase deliberately avoided adding, or outcome data that, like
+  Phase 2's opportunity-score weights, doesn't exist yet).
+- No usage data yet exists to tell whether any one template actually produces better hunts than
+  starting from scratch — same root cause as the Hunter eval-set and opportunity-score-weights gaps
+  noted in earlier phases.
+
+---
+
+## Phase 5.1 — ICP Compatibility and Validation Hardening (implemented)
+
+A narrowly scoped follow-up to Phase 5, not a new phase of the roadmap: fixes three gaps found on
+review, with no new feature surface.
+
+**1. Existing-user onboarding compatibility.** `hasICP()` is unchanged (still just offer/idealClient/
+area, preserving every account's existing behavior — no one is newly forced into onboarding).
+Added a second, independent signal: `icpReviewed` (set only when the guided wizard's Finish or
+Save-&-exit path runs) and `icpPromptDismissedAt`, both new keys in the same `hunter_settings.brief`
+jsonb — no new table, per the brief's own restriction. A legacy account (`hasICP()` true,
+`icpReviewed()` false) now sees a small, dismissible banner on the Dashboard's existing "Your
+targeting" card — "This profile hasn't been reviewed with the guided setup yet. Review now ·
+Dismiss" — never a redirect, never a modal. Opening the wizard from it pre-fills from whatever is
+already saved (`startOnboarding()` already worked this way since Phase 5) and changes nothing
+until Finish/Save-&-exit. Dismissing sets `icpPromptDismissedAt` and persists it through the same
+`saveICP()`/`persistBrief()` path every other ICP write already uses — the banner then stays gone
+across re-renders and navigation, never reappearing once dismissed.
+
+**2. Server-side ICP validation.** `server/hunter.js` gained `normalizeICP(brief)`, applied once in
+`runHuntStage()` — the single server entry point every `/api/hunt` call reaches — before any stage
+function sees the brief. It bounds every ICP string field to a fixed max length (`customInstructions`
+kept shortest, at 500 chars, since it's the field most exposed to injection attempts), forces
+`industries`/`exclusions` to arrays of non-empty, length-capped strings (≤20 items, ≤80 chars
+each), and never throws: a non-object `brief`, a wrong-typed field, or a malformed list all
+normalize to a safe, bounded shape rather than erroring — the same "normalize, don't throw on
+optional input" convention this codebase already uses everywhere else (`clip()`, `boundLeads()`,
+`src/settings.js`'s `parseSearchTypes`/`parseAreas`). The three originally-required fields
+(`offer`/`idealClient`/`area`) still throw a 400 via the unchanged `requireBrief()` if missing —
+that behavior was never in question. `scoreStage` never receives `brief` at all (unchanged),
+structurally guaranteeing the opportunity score still can't read the ICP.
+
+**3. Exclusion consistency.** Confirmed (and documented in both files, since Node/browser code
+can't be shared) that `excludedByICP()` is the *only* place a Hunter lead is ever created
+(`scoutStage`), so every discovery path — including every extra retry round the browser's
+`pipeline()` loop runs — already passed through it before this review, and nothing downstream
+(teardown/judge/vote/final/ruling/draft/score, or "Add to CRM") has an alternate creation path.
+Finder's `filterExcluded()` is applied before scoring and before anything reaches
+`state.finderResults`, so `addFromFinder` likewise has no path around it. Both functions already
+used identical keyword normalization (lowercase, trim, case-insensitive substring match) — now
+cross-referenced in comments so a future edit to one is a prompt to check the other. Confirmed by
+test that an empty/missing exclusion list is a no-op in both, and added a test documenting the
+accepted limitation that substring matching can over-match a longer word containing a short
+keyword (e.g. "spa" matching "Spacecraft") — per the brief's restriction, no fuzzy-matching or
+extra AI call was added to "fix" this; it is a known, bounded trade-off of a cheap, deterministic
+filter.
+
+**Files changed:** `server/hunter.js` (`normalizeICP`, wired into `runHuntStage`; comments on
+`excludedByICP`), `src/hunter.js` (`icpReviewed`/`icpPromptDismissed`/`dismissICPPrompt`, new
+`DEFAULT_BRIEF` keys), `src/onboarding.js` (`finishOnboarding`/`saveAndExit` now set
+`icpReviewed:true`), `src/dashboard.js` (dismissible review banner + delegate), `src/finder.js`
+(comment cross-reference only), `styles.css` (`.link` style broadened beyond `.card h3` so the new
+banner's inline links render correctly — also fixes the same latent styling gap in Phase 5's Finder
+banner). **Tests:** 24 new (17 in `tests/hunter.test.js` — `normalizeICP` shape/type/bounds
+coverage, exclusion-across-retries, empty-list no-op; 7 in `tests/ui.test.js` — legacy-prompt
+visibility, non-destructive wizard entry, dismissal persistence across re-render/navigation,
+review-marks-reviewed, minimal-brief compatibility, Finder/Hunter normalization agreement). Full
+suite: **903/903 passing** (up from 879). `npm run lint`, `npm run schema:check` (still 14
+migrations — no new one needed), and `npm run build` all pass.
+
+---
+
+*This plan is an audit-stage estimate based on static code inspection, not a committed schedule. Phases 1 through 5 (plus the 5.1 hardening pass above) have been implemented as described above. Await explicit approval before starting Phase 6.*

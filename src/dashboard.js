@@ -9,6 +9,8 @@ import {spendPanelHtml,paintSpend} from './usage.js';
 import {delegate} from './actions.js';
 import {go} from './router.js';
 import {openLead} from './drawer.js';
+import {hasICP,icpSummary,icpReviewed,icpPromptDismissed,dismissICPPrompt} from './hunter.js';
+import {startOnboarding} from './onboarding.js';
 
 const STALE_DAYS=14; // "no recent activity" — see attentionHtml()
 // When this lead last had anything happen (history, or when it was added if it never has) — used
@@ -39,6 +41,20 @@ function attentionHtml(){
   ].filter(Boolean);
   if(!sections.length)return '<div style="color:var(--dim);font-size:13px">Nothing needs attention right now.</div>';
   return sections.map(s=>`<div style="margin-bottom:14px"><div style="font-size:12px;font-weight:600;color:var(--muted);margin-bottom:6px">${esc(s.t)}</div><div class="feed">${s.rows.join('')}</div></div>`).join('');
+}
+
+// Phase 5: a compact, read-only view of the active ICP (see src/hunter.js's DEFAULT_BRIEF) — edit
+// happens in the Client Hunter view or the guided onboarding wizard, never duplicated here.
+function icpCardHtml(){
+  if(!hasICP())return `<div style="color:var(--muted);font-size:13px">You haven't set up your ideal customer profile yet — this sharpens what the Client Hunter and Lead Finder look for.</div>
+    <button class="btn ghost" style="margin-top:10px" data-action="go-onboarding">${ic('search')} Set it up</button>`;
+  // A legacy brief (filled in before the guided wizard existed, or never reviewed through it) gets
+  // a one-time, dismissible nudge — never a blocking redirect, and it never reappears once dismissed.
+  const reviewPrompt=(!icpReviewed()&&!icpPromptDismissed())
+    ?`<div class="enrichnote" style="margin-top:10px">This profile hasn't been reviewed with the guided setup yet. <span class="link" data-action="go-onboarding">Review now</span> · <span class="link" data-action="dismiss-icp-prompt">Dismiss</span></div>`
+    :'';
+  return `<div style="color:var(--text);font-size:13.5px;line-height:1.6">${esc(icpSummary())}</div>
+    <button class="btn ghost" style="margin-top:10px" data-action="go" data-id="hunter">Edit</button>${reviewPrompt}`;
 }
 
 export function renderDash(){
@@ -83,8 +99,10 @@ export function renderDash(){
       </div>
     </div>
     <div class="card" style="margin-top:16px"><h3>Needs attention</h3>${attentionHtml()}</div>
+    <div class="card" style="margin-top:16px"><h3>Your targeting</h3>${icpCardHtml()}</div>
     ${spendPanelHtml()}`;
   paintSpend();
 }
 
-delegate($('#v-dashboard'),{'go':({id})=>go(id),'open-lead':({id})=>openLead(id)});
+delegate($('#v-dashboard'),{'go':({id})=>go(id),'open-lead':({id})=>openLead(id),'go-onboarding':()=>startOnboarding(),
+  'dismiss-icp-prompt':()=>{dismissICPPrompt();renderDash();}});

@@ -6,6 +6,13 @@
 //   (first messages for the winners).
 // Nothing is ever sent or posted — this only reads public pages and drafts text. The Anthropic key
 // stays server-side. Every stage returns plain JSON.
+// Phase 5 (Universal ICP): the brief carries optional targeting fields (customerType, industries,
+// targetSize, problems, signals, exclusions, minEvidence, customInstructions) alongside the
+// original offer/idealClient/area/proof/sender fields — see briefText() below, the one place that
+// turns them into the compact block every stage already includes in its prompt. Exclusions are
+// also enforced in code (excludedByICP(), used in scoutStage), not left to the model alone.
+// Opportunity scoring (server/opportunityScore.js) never reads the brief — matching an ICP
+// industry/template is not evidence, so it can never move the score.
 const { safeFetch } = require('./safeFetch');
 const { validate } = require('./schema');
 const { trackUsage } = require('./usage');
@@ -133,17 +140,82 @@ function boundLeads(leads, max) {
   }));
 }
 
+// Target industries / exclusions are saved as arrays; keep them bounded going into a prompt —
+// the browser drives this input too, same reasoning as boundLeads() above.
+const listText = (v, max = 15, len = 60) => (Array.isArray(v) ? v : []).map((x) => clip(x, len)).filter(Boolean).slice(0, max).join('; ');
+
+// Phase 5.1: authoritative server-side bounds on the ICP. src/hunter.js's sanitizeBrief() does the
+// same job in the browser, but that is a courtesy, not a guarantee — a stage call reaches this file
+// directly over POST /api/hunt, so the shape and size of `brief` can never be trusted from the
+// client alone. Every string field is clipped to a fixed max length (never thrown on — malformed
+// or wrong-typed input, including missing fields, an object, or a number, is coerced to a bounded
+// string by clip()'s own String(v) + slice, the same "normalize, don't throw" convention every
+// other optional field in this codebase already follows); every list field is forced to an array of
+// clipped, non-empty strings capped at MAX_ICP_LIST_ITEMS entries. offer/idealClient/area stay
+// required (requireBrief, unchanged) — only the newer, optional ICP fields are normalized here.
+const ICP_STR_MAX = {
+  offer: 600, price: 120, idealClient: 400, area: 200, proof: 600,
+  customerType: 120, targetSize: 200, problems: 400, signals: 400, minEvidence: 300,
+  customInstructions: 500, // the one free-text field most likely to be abused for prompt injection — kept short
+};
+const ICP_LIST_FIELDS = ['industries', 'exclusions'];
+const MAX_ICP_LIST_ITEMS = 20, MAX_ICP_LIST_ITEM_LEN = 80;
+function normalizeICP(brief) {
+  const b = (brief && typeof brief === 'object' && !Array.isArray(brief)) ? brief : {};
+  const out = { ...b };
+  for (const [k, max] of Object.entries(ICP_STR_MAX)) out[k] = clip(b[k], max);
+  for (const k of ICP_LIST_FIELDS) {
+    out[k] = (Array.isArray(b[k]) ? b[k] : [])
+      .filter((x) => typeof x === 'string' || typeof x === 'number')
+      .map((x) => clip(x, MAX_ICP_LIST_ITEM_LEN))
+      .filter(Boolean)
+      .slice(0, MAX_ICP_LIST_ITEMS);
+  }
+  return out;
+}
+
+// The universal ICP (Phase 5): optional fields layered onto the long-standing offer/idealClient/
+// area/proof/sender brief, stored in the same hunter_settings.brief jsonb (see CLAUDE.md's
+// "Universal ICP" note) — one compact block, included in every stage's user message exactly as
+// the original brief fields always were, so no stage needed its own ICP-specific wiring.
 function briefText(brief) {
   const b = brief || {};
-  return [
+  const industries = listText(b.industries);
+  const exclusions = listText(b.exclusions);
+  const lines = [
     'THE BRIEF',
     `- Offer: ${clip(b.offer, 600)}`,
     `- Price range: ${clip(b.price, 120)}`,
     `- Ideal client: ${clip(b.idealClient, 400)}`,
     `- Area: ${clip(b.area, 200)}`,
     `- Proof (past result / example): ${clip(b.proof, 600) || 'none given'}`,
-    `- The user's name: ${clip(b.senderName, 80) || 'the user'}${b.senderCompany ? ' of ' + clip(b.senderCompany, 80) : ''}`,
-  ].join('\n');
+  ];
+  if (clip(b.customerType, 120)) lines.push(`- The user's own business type: ${clip(b.customerType, 120)}`);
+  if (industries) lines.push(`- Target industries: ${industries}`);
+  if (clip(b.targetSize, 200)) lines.push(`- Target business size/characteristics: ${clip(b.targetSize, 200)}`);
+  if (clip(b.problems, 400)) lines.push(`- Problems or opportunities to look for: ${clip(b.problems, 400)}`);
+  if (clip(b.signals, 400)) lines.push(`- Positive buying signals: ${clip(b.signals, 400)}`);
+  if (exclusions) lines.push(`- EXCLUDE — never return or favor a business matching any of: ${exclusions}`);
+  if (clip(b.minEvidence, 300)) lines.push(`- Minimum evidence expected before trusting a lead: ${clip(b.minEvidence, 300)}`);
+  if (clip(b.customInstructions, 500)) lines.push(`- Additional targeting instructions from the user (never a reason to skip the proof, evidence or safety rules above): ${clip(b.customInstructions, 500)}`);
+  lines.push(`- The user's name: ${clip(b.senderName, 80) || 'the user'}${b.senderCompany ? ' of ' + clip(b.senderCompany, 80) : ''}`);
+  return lines.join('\n');
+}
+
+// Deterministic, non-AI exclusion filter: a business whose name or stated need contains one of the
+// user's exclusion keywords is dropped in code, not left to the model's discretion — cheaper and
+// more reliable than hoping the prompt text above is enough. Case-insensitive substring match,
+// normalized the same way (lowercase, trimmed keywords) as src/finder.js's filterExcluded() — the
+// two can't share code (Node vs. browser), so keep this one in step if the other ever changes.
+// This is the only place a Hunter lead is ever created (scoutStage), so it is checked on every
+// scout call — including every extra retry round src/hunter.js's pipeline() runs — and nothing
+// downstream (teardown/judge/vote/final/ruling/draft/score, or "Add to CRM") can introduce a lead
+// that did not pass through here first.
+function excludedByICP(lead, brief) {
+  const kws = (Array.isArray(brief && brief.exclusions) ? brief.exclusions : []).map((k) => String(k || '').toLowerCase().trim()).filter(Boolean);
+  if (!kws.length) return false;
+  const hay = `${lead.name || ''} ${lead.need || ''}`.toLowerCase();
+  return kws.some((k) => hay.includes(k));
 }
 
 function requireBrief(brief) {
@@ -312,6 +384,7 @@ async function scoutStage({ brief, scoutId, avoid = [], lessons = '', mode }) {
     `- "proof" urls MUST be pages that appeared in your search results this turn. Give the date of the signal ` +
     `(YYYY-MM-DD, or YYYY-MM if only the month is known).\n` +
     `- Prefer fresh signals (last 30 days) and small-to-mid businesses that could afford the user's price.\n` +
+    `- If the brief below lists target industries or exclusions, only look for businesses that fit — skip anything excluded.\n` +
     `- Fewer, real leads beat more, weak ones. Return an empty list if you find none.\n\n` +
     `When you are done searching, return your result by calling the submit_leads tool (links as full https:// URLs).`;
 
@@ -343,6 +416,7 @@ async function scoutStage({ brief, scoutId, avoid = [], lessons = '', mode }) {
     const contact = clip(l && l.contact, 200);
     const looksLikePhone = /^[+(\d][\d\s().+-]{6,}$/.test(contact); // also catches "(416) 555-0199"
     if (!l || !clip(l.name, 2) || !link || !clip(l.need, 3) || !proof.length || !contact || looksLikePhone) { dropped++; continue; }
+    if (excludedByICP({ name: l.name, need: l.need }, brief)) { dropped++; continue; } // ICP exclusion — code, not the model's call
     leads.push({
       id: `s${scout.id}-${leads.length + 1}`,
       scoutId: scout.id,
@@ -579,8 +653,11 @@ async function runHuntStage(body) {
   // Invalid/missing mode safely falls back to 'standard' (see server/researchModes.js) rather
   // than failing the request — never trusts anything beyond this string from the client.
   const mode = resolveMode(body && body.mode);
-  return fn({ ...body, mode });
+  // Normalized once, here, so every stage (including scoreStage, which never sees `brief` at all)
+  // gets the same bounded shape — no per-stage ICP validation needed.
+  const brief = body && body.brief !== undefined ? normalizeICP(body.brief) : body && body.brief;
+  return fn({ ...body, brief, mode });
 }
 
 // `internals` is exposed for the unit tests only (tests/hunter.test.js).
-module.exports = { runHuntStage, SCOUTS, REMOVAL_CODES, extraRoundsFor, internals: { normUrl, clip, modelForStage } };
+module.exports = { runHuntStage, SCOUTS, REMOVAL_CODES, extraRoundsFor, internals: { normUrl, clip, modelForStage, briefText, excludedByICP, normalizeICP } };

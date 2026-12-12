@@ -10,15 +10,16 @@ import {renderReps} from './reps.js';
 import {renderHunter} from './hunter.js';
 import {renderSettings} from './settings.js';
 import {renderCompliance} from './compliance.js';
+import {renderOnboarding} from './onboarding.js';
 
 export function go(view){
   state.view=view;
   document.querySelectorAll('.view').forEach(v=>v.classList.toggle('active',v.dataset.view===view));
   document.querySelectorAll('#nav a').forEach(a=>{const on=a.dataset.view===view;a.classList.toggle('active',on);if(on)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');});
-  $('#crumb').textContent={dashboard:'Dashboard',crm:'CRM',finder:'Lead Finder',hunter:'Client Hunter',calendar:'Calendar',tasks:'Follow-ups',reps:'Sales Reps',compliance:'Compliance',settings:'Settings'}[view];
+  $('#crumb').textContent={dashboard:'Dashboard',crm:'CRM',finder:'Lead Finder',hunter:'Client Hunter',calendar:'Calendar',tasks:'Follow-ups',reps:'Sales Reps',compliance:'Compliance',settings:'Settings',onboarding:'Get started'}[view];
   render(view);
 }
-export function render(view){({dashboard:renderDash,crm:renderCRM,finder:renderFinder,hunter:renderHunter,calendar:renderCal,tasks:renderTasks,reps:renderReps,compliance:renderCompliance,settings:renderSettings}[view])();updateBadges();}
+export function render(view){({dashboard:renderDash,crm:renderCRM,finder:renderFinder,hunter:renderHunter,calendar:renderCal,tasks:renderTasks,reps:renderReps,compliance:renderCompliance,settings:renderSettings,onboarding:renderOnboarding}[view])();updateBadges();}
 export function updateBadges(){$('#nb-crm').textContent=LEADS.length;$('#nb-tasks').textContent=overdueTasks().length;}
 
 export function renderRepFilter(){

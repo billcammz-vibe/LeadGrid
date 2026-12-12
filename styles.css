@@ -121,7 +121,7 @@
   .grid2{display:grid;grid-template-columns:1.6fr 1fr;gap:16px}
   .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px}
   .card h3{font-family:var(--disp);font-size:14px;font-weight:600;margin-bottom:14px;display:flex;align-items:center;justify-content:space-between}
-  .card h3 .link{font-family:var(--sans);font-size:12px;color:var(--blue-2);font-weight:500;cursor:pointer}
+  .card h3 .link,.link{font-family:var(--sans);font-size:12px;color:var(--blue-2);font-weight:500;cursor:pointer}
 
   /* funnel */
   .funnel{display:flex;flex-direction:column;gap:9px}
