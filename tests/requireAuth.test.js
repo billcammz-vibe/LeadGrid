@@ -9,7 +9,7 @@ const loaded = loadFresh('server/requireAuth.js', {
     createClient: (...a) => { clients.push(a); return { auth: { getUser: async (t) => { getUserCalls.push(t); return typeof getUserResult === 'function' ? getUserResult(t) : getUserResult; } } }; },
   },
 });
-const { requireAuth } = loaded.mod;
+const { requireAuth, requireCronSecret } = loaded.mod;
 afterAll(() => loaded.restore());
 
 const good = (over = {}) => ({ data: { user: { id: 'u-1', email: 'Owner@Example.com', is_anonymous: false, ...over } }, error: null });
@@ -159,5 +159,35 @@ describe('check order and logging', () => {
       expect(err).toBeInstanceOf(Error);
       expect(typeof err.status).toBe('number');
     }
+  });
+});
+
+// Phase 6: the cron-triggered monitoring endpoint (api/monitor-run.js) has no logged-in user, so it
+// is gated by a shared secret header instead of requireAuth — see server/requireAuth.js's own
+// comment for why this needs to fail closed and compare in constant time, same spirit as the
+// LEADGRID_ALLOWED_EMAILS checks above.
+describe('requireCronSecret (the scheduled monitoring endpoint)', () => {
+  const reqWithSecret = (secret) => ({ headers: secret === undefined ? {} : { 'x-cron-secret': secret } });
+  beforeEach(() => { process.env.MONITOR_CRON_SECRET = 'top-secret-value'; });
+
+  it('accepts the exact configured secret', () => {
+    expect(() => requireCronSecret(reqWithSecret('top-secret-value'))).not.toThrow();
+  });
+  it('accepts the capitalised header name too', () => {
+    expect(() => requireCronSecret({ headers: { 'X-Cron-Secret': 'top-secret-value' } })).not.toThrow();
+  });
+  it('rejects a missing header (403)', () => {
+    expect(() => requireCronSecret(reqWithSecret(undefined))).toThrow(expect.objectContaining({ status: 403 }));
+  });
+  it('rejects a wrong secret (403)', () => {
+    expect(() => requireCronSecret(reqWithSecret('wrong'))).toThrow(expect.objectContaining({ status: 403 }));
+  });
+  it('rejects a secret of a different length (no crash from timingSafeEqual)', () => {
+    expect(() => requireCronSecret(reqWithSecret('short'))).toThrow(expect.objectContaining({ status: 403 }));
+  });
+  it('fails closed when MONITOR_CRON_SECRET is not set, even with a matching-looking header', () => {
+    delete process.env.MONITOR_CRON_SECRET;
+    expect(() => requireCronSecret(reqWithSecret(''))).toThrow(expect.objectContaining({ status: 403 }));
+    expect(() => requireCronSecret(reqWithSecret('anything'))).toThrow(/MONITOR_CRON_SECRET is not set/);
   });
 });

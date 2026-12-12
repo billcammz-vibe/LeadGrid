@@ -81,4 +81,6 @@ async function auditSite({ url } = {}) {
   });
 }
 
-module.exports = { auditSite };
+// Exported so server/monitoring.js can reuse the exact same booking-link pattern rather than
+// duplicating (and inevitably drifting from) it.
+module.exports = { auditSite, BOOKING_PATTERNS };

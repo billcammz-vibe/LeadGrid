@@ -4,6 +4,10 @@
     "api/hunt.js": { "maxDuration": 60 },
     "api/generate-email.js": { "maxDuration": 30 },
     "api/assistant.js": { "maxDuration": 60 },
-    "api/places-search.js": { "maxDuration": 30 }
-  }
+    "api/places-search.js": { "maxDuration": 30 },
+    "api/monitor-run.js": { "maxDuration": 60 }
+  },
+  "crons": [
+    { "path": "/api/monitor-run", "schedule": "0 13 * * *" }
+  ]
 }

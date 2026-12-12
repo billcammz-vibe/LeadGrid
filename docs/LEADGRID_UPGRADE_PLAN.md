@@ -546,4 +546,177 @@ migrations — no new one needed), and `npm run build` all pass.
 
 ---
 
-*This plan is an audit-stage estimate based on static code inspection, not a committed schedule. Phases 1 through 5 (plus the 5.1 hardening pass above) have been implemented as described above. Await explicit approval before starting Phase 6.*
+## Phase 6 — Opportunity Monitoring (implemented, not yet deployed)
+
+**1. Monitoring architecture.** Inspected every candidate for reuse first (`hunts`, `events`,
+`lead_history`, `tasks`, `workspace_settings`) and none fits: none has a per-row enable/disable
+flag, a check frequency, a `next_check_at` schedule, failure/retry counters, or a dedup-capable
+evidence log with a status lifecycle. Added two new, additive tables
+(`supabase/migrations/20261213000000_lead_monitoring.sql`):
+
+- `lead_monitors` — one row per monitored lead (`unique(lead_id)`): `enabled`, `frequency`
+  (`daily`/`weekly`, default `weekly`), `signal_types` (jsonb array, default all five), `min_significance`
+  (default 50), `cooldown_days` (default 7), `fingerprint` (jsonb — the last check's deterministic
+  findings), and schedule/failure state: `last_checked_at`, `last_success_at`, `next_check_at`,
+  `consecutive_failures`, `last_error`. A partial index `(next_check_at) where enabled` is exactly the
+  scheduler's own query. A `before insert or update` trigger (`enforce_lead_monitor_cap`) refuses more
+  than 50 *enabled* monitors per owner — a DB-level invariant, not just a client-side nicety, so a
+  scheduled run's per-owner cost stays bounded no matter what the client sends.
+- `lead_signals` — the detected-opportunity log: `category` (constrained to the five supported types),
+  `summary`, optional `evidence`/`source_url`, `significance` (0–100), a dedup `fingerprint`, and
+  `status` (`new`→`dismissed`|`converted`, with a `resolved_at` that's set exactly when status leaves
+  `new` — the same shape as `tasks.completed_at`).
+
+Both are lead-children, RLS-scoped through `leads.owner_id` the same way `events`/`lead_history`/`tasks`
+already are (confirmed by reading those tables' actual policy bodies, not just their names — every
+`_via_lead`-style policy really does join through `leads`, never trusting its own `owner_id` column
+alone) — never the direct-owner shape `hunter_settings`/`hunts` use, since a monitor or signal with no
+corresponding owned lead should never be visible or writable. Concurrent/duplicate execution is handled
+by an optimistic claim: the scheduler's first write to a due monitor is
+`UPDATE … WHERE next_check_at = <the value just read>`, so a second overlapping run (a manual trigger
+racing the cron, or two cron firings close together) finds zero rows updated and skips it.
+
+**2. Monitoring controls.** Per-lead, in the drawer's new "Opportunity monitoring" section
+(`src/monitoring.js`'s `monitoringSectionHtml`): an on/off toggle (defaults to off — monitoring only
+ever starts for a lead the user explicitly turns it on for, never automatically for the whole CRM),
+and, once on, a frequency selector and a minimum-significance number input. Turning monitoring on for
+the first time inserts the conservative defaults above; turning it back off after turning it on again
+does not reset the stored fingerprint or schedule state, so re-enabling doesn't force an immediate
+re-check or lose history.
+
+**3. Opportunity detection — five deterministic signal types**, chosen because they're the only ones
+current providers can support without inventing a source: `website_down` / `website_recovered` (a
+`safeFetch` of the lead's own `web` URL transitions reachable↔unreachable between checks),
+`website_changed` (the fetched page's normalized-content hash differs from the stored fingerprint —
+normalization strips tags/scripts/styles, lower-cases, and **drops all digits** specifically so a
+copyright year or a view counter can never cause a false "changed" signal), `booking_link_added` (the
+exact regex `server/siteAudit.js` already uses for its own booking-link check now matches where it
+didn't on the previous check — exported from `siteAudit.js` rather than duplicated), and
+`social_profile_added` (`extractSocials.js`'s existing Instagram/Facebook lookup finds a profile the
+lead didn't already have recorded in `leads.socials`, compared against both that saved baseline and
+the monitor's own fingerprint so an already-known profile is never reported as "new"). Every signal
+row carries a lead reference, category, short summary, detection timestamp, evidence text, (for
+website signals) a source URL, a 0–100 significance, and a dedup fingerprint — exactly the fields the
+brief required. **No AI call is made anywhere in this pipeline.** The brief's own preference ordering
+(deterministic → cheap comparison → selective deeper research → AI interpretation only when it
+materially improves confidence) is satisfied by simply never reaching step 4: every v1 signal is
+confident enough on its own structured evidence that an LLM's read of it wouldn't change the
+significance score. A future signal type needing real disambiguation would plug in as an extra step
+after `diffSignals` in `server/monitoring.js` — deliberately not built now, since nothing today needs
+it.
+
+**4. Avoiding duplicate/low-value alerts.** Every candidate signal carries a `fingerprint` naming the
+exact condition (`down`, `up:<hash>`, `changed:<hash>`, `booking`, `instagram:<handle>`,
+`facebook:<handle>`). Before a candidate is inserted, `hasRecentSignal` checks whether a row with the
+same `lead_id`+`category`+`fingerprint` was already recorded within the monitor's `cooldown_days`
+(default 7) — regardless of whether that earlier row is still `new`, was `dismissed`, or was
+`converted`, so a user dismissing a signal doesn't cause it to reappear the very next cycle, and a
+flapping site (down → up → down within the cooldown window) doesn't spam two "down" alerts.
+`min_significance` is a second, independent filter applied before the dedup check, so a lead's own
+threshold setting controls noise even for genuinely-new conditions. Reachability-transition signals
+(`website_down`/`website_recovered`/`website_changed`) only ever fire once a prior fingerprint exists —
+the very first check on a newly-monitored lead silently establishes a baseline instead of reporting
+"changed" against nothing. A genuine check failure (a thrown error — the stored URL fails `safeFetch`'s
+own validation, or a database error) is distinct from "the site is down" (which is itself a
+successfully-detected, valid signal): failures increment `consecutive_failures`, record `last_error`,
+and back off exponentially (capped at the monitor's normal interval, so a persistently broken monitor
+never falls further behind than "check every week" already would).
+
+**5. Dashboard and notifications.** The Dashboard gained a "New opportunity signals" card
+(`src/dashboard.js`, next to the existing "Needs attention" card) listing every undismissed,
+unconverted signal across all monitored leads, newest/highest-significance first, each row linking to
+its lead and offering "Follow up" or "Dismiss". The drawer's own "Opportunity monitoring" section shows
+the same actions scoped to one lead, plus when it was last checked and (if any) how many checks have
+failed in a row. "Follow up" calls `src/tasks.js`'s existing `createTask()` (due tomorrow, titled from
+the signal's summary) — no parallel task system, no new notification channel; this **is** the in-app
+notification surface the brief asked for (no email/SMS exists anywhere in LeadGrid to reuse or add to).
+
+**6. Opportunity scoring integration — deliberately none.** `server/opportunityScore.js` is never
+imported by, called by, or written to by any Phase 6 file. A detected signal is evidence for a human
+to act on (open the lead, read it, convert it to a follow-up); it is never fed back into
+`leads.opportunity_score`/`opportunity_breakdown`, and no Phase 6 code recomputes or touches either
+column. This keeps the two systems structurally separate rather than merely "currently not wired
+together."
+
+**7. Scheduling and cost control.** `vercel.json` had no `crons` entry before this phase; added one
+(`GET /api/monitor-run`, once daily) — chosen deliberately conservative to stay inside the Vercel
+Hobby plan's cron limits; a Pro-tier deployment wanting tighter freshness can simply edit the schedule
+string, nothing else depends on its exact value. One invocation processes a bounded batch (20 monitors,
+`BATCH_LIMIT` in `api/monitor-run.js`) ordered oldest-due-first; monitors beyond the batch are simply
+still due at the next invocation, since their `next_check_at` was never advanced. Per lead, at most one
+deterministic site fetch always, plus one social-profile lookup only when that lead's monitor actually
+watches `social_profile_added` — **zero Claude calls**, so there is nothing to track in `server/usage.js`
+and no `api_usage` cost from this feature at all. `maxDuration: 60` mirrors the existing budget already
+used for `hunt.js`/`site-audit.js`.
+
+**8. Security.** The scheduled endpoint has no user session to check, so it is gated by a new
+`requireCronSecret` (`server/requireAuth.js`) comparing a header against `MONITOR_CRON_SECRET` in
+constant time, failing closed if that variable is unset — mirroring the existing
+`LEADGRID_ALLOWED_EMAILS` fail-closed pattern. It uses the Supabase **service-role** key
+(`SUPABASE_SERVICE_ROLE_KEY`, server-only, read only in `api/monitor-run.js`, never sent to the
+browser) because one run legitimately spans every owner's monitors — RLS is bypassed by design for
+this one route, the same trust boundary a service-role key always represents. Every other monitoring
+read/write (config, dismiss, convert) goes browser→Supabase under the normal per-user anon-key session,
+so ordinary ownership checks (RLS) still apply there untouched. Lead ownership is verified structurally,
+not just by convention: `fetchDueMonitors`'s join to `leads` means a monitor can never be processed for
+a lead that no longer exists or belongs to someone else. The optimistic claim (see "Monitoring
+architecture" above) prevents duplicate concurrent processing without a separate queue or lock table.
+
+**9. Testing — 61 new tests, no paid AI calls.** `tests/monitoring.test.js` (36 tests): hashing/
+normalization (digit-stripping, tag-stripping), every `diffSignals` transition and non-transition,
+`checkWebsite`'s down/error/blocked-vs-ordinary-failure distinction, `checkLead`'s conditional socials
+lookup, backoff/interval math, and `runMonitoringBatch` against a fake repo covering claim-skipped,
+category-filtered, significance-filtered, cooldown-filtered, and genuine-failure-with-backoff paths.
+`tests/monitoringRepo.test.js` (13 tests): the Supabase-backed repo's row-shape mapping and error
+propagation against a small fake chainable client. `tests/lead-monitoring-migration.test.js` (14 tests,
+PGlite): constraint shape, the per-owner cap trigger, and owner-scoped RLS (cross-owner read/write
+denial, lead-delete cascade) for both new tables. `tests/requireAuth.test.js` gained 6 tests for
+`requireCronSecret` (accepts the right secret, rejects missing/wrong/mismatched-length, fails closed
+when unset). No signal-detection or scheduling test makes a network call or a Claude call — everything
+is exercised through fakes/mocks or an in-memory Postgres.
+
+**10. Documentation.** `CLAUDE.md` gained a dedicated "Opportunity Monitoring (Phase 6)" section
+(architecture, signals, dedup, scheduling, server split, client side, scoring non-interference,
+deployment requirements), a security-table row for the cron-secret gate, updated the per-owner-RLS row
+and the `src`/`api`/`server`/`tests` layout bullets, and added a "Known gaps" entry for monitoring's own
+limitations. This file records the full design rationale.
+
+**11. Final verification.** `npm test`: **963/963 passing** (up from 903; the 61 new tests above plus
+the existing suite, all still green). `npm run lint`: clean (no inline-handler violations). `npm run
+schema:check`: `supabase/schema.sql` regenerated and matches (15 migrations, up from 14). `npm run
+build`: succeeds.
+
+**Files changed:** `supabase/migrations/20261213000000_lead_monitoring.sql` (new),
+`supabase/schema.sql` (regenerated), `server/monitoring.js` (new — detection + orchestration, no
+Supabase/Claude dependency), `server/monitoringRepo.js` (new — Supabase/service-role adapter),
+`server/requireAuth.js` (`requireCronSecret`), `server/siteAudit.js` (exports `BOOKING_PATTERNS`),
+`api/monitor-run.js` (new), `vercel.json` (`crons`, `monitor-run.js` maxDuration), `src/monitoring.js`
+(new — client config/signals/rendering), `src/state.js` (`LEAD_MONITORS`/`LEAD_SIGNALS` arrays),
+`src/data.js` (load + delete-cascade wiring), `src/drawer.js` (monitoring section + actions),
+`src/dashboard.js` (signals card + actions), `tests/monitoring.test.js`, `tests/monitoringRepo.test.js`,
+`tests/lead-monitoring-migration.test.js`, `tests/requireAuth.test.js` (cron-secret tests), `CLAUDE.md`,
+`docs/LEADGRID_UPGRADE_PLAN.md`.
+
+**Deployment checklist before enabling scheduled production monitoring** (deliberately **not** done as
+part of this phase — the brief's own instruction): set `MONITOR_CRON_SECRET` (a long random value) and
+`SUPABASE_SERVICE_ROLE_KEY` (from the Supabase project's API settings — **server environment only,
+never `VITE_`-prefixed, never committed**) in the Vercel project's environment variables; confirm the
+`20261213000000_lead_monitoring.sql` migration has actually been applied to the production database;
+decide whether the once-daily `vercel.json` cron schedule is tight enough or needs a Pro-tier increase;
+and have at least one real user turn monitoring on for a lead before trusting the schedule end-to-end,
+since no automated test exercises the real Vercel Cron trigger itself (only `requireCronSecret` and the
+batch logic it calls are tested).
+
+**Known limitations, stated plainly:** only five signal types, all website/social-based — no business-
+registry, review-platform, or location-expansion signal exists because no integrated provider supports
+one reliably. No AI interpretation anywhere in the pipeline (a deliberate v1 scope choice, not an
+oversight — see point 3 above). The once-daily cron schedule means a signal can be up to ~24 hours
+stale before it's even checked, let alone surfaced. `website_changed`'s digit-stripped hash still can't
+tell "they changed their hours" from "they changed their homepage copy" — it only proves *something*
+textual changed, not what. The 50-monitors-per-owner cap is a flat number, not tuned to any real usage
+data. Converting a signal to a follow-up copies its summary into the task title verbatim rather than
+offering to edit it first.
+
+---
+
+*This plan is an audit-stage estimate based on static code inspection, not a committed schedule. Phases 1 through 5 (plus the 5.1 hardening pass) and Phase 6 above have been implemented as described. Phase 6's scheduled production monitoring is not yet enabled — see its deployment checklist. Await explicit approval before starting Phase 7.*

@@ -9,9 +9,22 @@
 //   3. The user's email is on LEADGRID_ALLOWED_EMAILS (comma-separated, case-insensitive). If that
 //      variable is unset or empty the check FAILS CLOSED: nobody gets through until it is set.  -> 403
 const { createClient } = require('@supabase/supabase-js');
+const crypto = require('node:crypto');
 
 function fail(message, status) {
   return Object.assign(new Error(message), { status });
+}
+
+// Gates the scheduled monitoring endpoint (api/monitor-run.js), which has no logged-in user to
+// check — it runs on Vercel Cron, across every owner's monitors at once. A shared secret in a
+// header is the whole gate, so (like LEADGRID_ALLOWED_EMAILS) it fails closed when unset, and the
+// comparison is constant-time so differing secrets can't be distinguished by response latency.
+function requireCronSecret(req) {
+  const configured = String(process.env.MONITOR_CRON_SECRET || '');
+  if (!configured) throw fail('Server misconfigured: MONITOR_CRON_SECRET is not set, so every request is refused.', 403);
+  const header = String(req.headers['x-cron-secret'] || req.headers['X-Cron-Secret'] || '');
+  const a = Buffer.from(header), b = Buffer.from(configured);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) throw fail('Not authorized', 403);
 }
 
 // "A@x.com, b@y.com " -> Set { 'a@x.com', 'b@y.com' }. Empty entries are dropped, so a stray
@@ -57,4 +70,4 @@ async function requireAuth(req) {
   return user;
 }
 
-module.exports = { requireAuth };
+module.exports = { requireAuth, requireCronSecret };

@@ -85,6 +85,8 @@ export const REPS=[];
 export const EVENTS=[];
 export const HISTORY=[]; // lead_history rows: {id,leadId,at:Date,kind,body,meta}
 export const TASKS=[]; // follow-ups (the `tasks` table): {id,leadId,title,description,dueAt:Date,status,completedAt}
+export const LEAD_MONITORS=[]; // Phase 6 `lead_monitors` rows: per-lead opportunity-monitoring config/schedule
+export const LEAD_SIGNALS=[]; // Phase 6 `lead_signals` rows: detected, evidence-backed changes (new|dismissed|converted)
 export const POOL=[]; // prospects surfaced by search, not yet in CRM
 export const addedProspects=new Set();
 

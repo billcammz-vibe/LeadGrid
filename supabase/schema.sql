@@ -2,7 +2,7 @@
 -- GENERATED FILE — DO NOT EDIT BY HAND.
 -- This is a snapshot of the database as it looks after every file in supabase/migrations/ has run
 -- (the migrations are the single source of truth). Regenerate it with:   npm run schema
--- It was built from: 20261212000000_tasks.sql
+-- It was built from: 20261213000000_lead_monitoring.sql
 --
 -- Fresh project, no CLI:  paste this whole file into the Supabase SQL editor and run it ONCE.
 -- Fresh project, CLI:     don't use this file — run `supabase db push` (it applies the migrations).
@@ -10,6 +10,27 @@
 -- ============================================================================================
 
 SET check_function_bodies = false;
+
+--
+-- Name: enforce_lead_monitor_cap(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.enforce_lead_monitor_cap() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+declare
+  active_count integer;
+begin
+  if NEW.enabled then
+    select count(*) into active_count from public.lead_monitors
+      where owner_id = NEW.owner_id and enabled and id <> NEW.id;
+    if active_count >= 50 then
+      raise exception 'You can monitor at most 50 leads at a time — disable one before adding another.';
+    end if;
+  end if;
+  return NEW;
+end;
+$$;
 
 --
 -- Name: set_updated_at(); Type: FUNCTION; Schema: public; Owner: -
@@ -152,6 +173,62 @@ CREATE TABLE public.lead_history (
     meta jsonb DEFAULT '{}'::jsonb,
     created_at timestamp with time zone DEFAULT now(),
     owner_id uuid DEFAULT auth.uid() NOT NULL
+);
+
+--
+-- Name: lead_monitors; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.lead_monitors (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    owner_id uuid DEFAULT auth.uid() NOT NULL,
+    lead_id text NOT NULL,
+    enabled boolean DEFAULT true NOT NULL,
+    frequency text DEFAULT 'weekly'::text NOT NULL,
+    signal_types jsonb DEFAULT '["website_down", "website_recovered", "website_changed", "booking_link_added", "social_profile_added"]'::jsonb NOT NULL,
+    min_significance integer DEFAULT 50 NOT NULL,
+    cooldown_days integer DEFAULT 7 NOT NULL,
+    fingerprint jsonb,
+    last_checked_at timestamp with time zone,
+    last_success_at timestamp with time zone,
+    next_check_at timestamp with time zone DEFAULT now() NOT NULL,
+    consecutive_failures integer DEFAULT 0 NOT NULL,
+    last_error text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT lead_monitors_cooldown_check CHECK (((cooldown_days >= 1) AND (cooldown_days <= 90))),
+    CONSTRAINT lead_monitors_failures_check CHECK ((consecutive_failures >= 0)),
+    CONSTRAINT lead_monitors_frequency_check CHECK ((frequency = ANY (ARRAY['daily'::text, 'weekly'::text]))),
+    CONSTRAINT lead_monitors_last_error_check CHECK (((last_error IS NULL) OR (char_length(last_error) <= 500))),
+    CONSTRAINT lead_monitors_min_significance_check CHECK (((min_significance >= 0) AND (min_significance <= 100)))
+);
+
+--
+-- Name: lead_signals; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.lead_signals (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    owner_id uuid DEFAULT auth.uid() NOT NULL,
+    lead_id text NOT NULL,
+    category text NOT NULL,
+    summary text NOT NULL,
+    evidence text,
+    source_url text,
+    significance integer DEFAULT 0 NOT NULL,
+    fingerprint text NOT NULL,
+    status text DEFAULT 'new'::text NOT NULL,
+    detected_at timestamp with time zone DEFAULT now() NOT NULL,
+    resolved_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT lead_signals_category_check CHECK ((category = ANY (ARRAY['website_down'::text, 'website_recovered'::text, 'website_changed'::text, 'booking_link_added'::text, 'social_profile_added'::text]))),
+    CONSTRAINT lead_signals_evidence_check CHECK (((evidence IS NULL) OR (char_length(evidence) <= 2000))),
+    CONSTRAINT lead_signals_fingerprint_check CHECK (((char_length(fingerprint) >= 1) AND (char_length(fingerprint) <= 200))),
+    CONSTRAINT lead_signals_resolved_at_check CHECK (((status = ANY (ARRAY['dismissed'::text, 'converted'::text])) = (resolved_at IS NOT NULL))),
+    CONSTRAINT lead_signals_significance_check CHECK (((significance >= 0) AND (significance <= 100))),
+    CONSTRAINT lead_signals_status_check CHECK ((status = ANY (ARRAY['new'::text, 'dismissed'::text, 'converted'::text]))),
+    CONSTRAINT lead_signals_summary_check CHECK (((char_length(summary) >= 1) AND (char_length(summary) <= 500)))
 );
 
 --
@@ -318,6 +395,27 @@ ALTER TABLE ONLY public.lead_history
     ADD CONSTRAINT lead_history_pkey PRIMARY KEY (id);
 
 --
+-- Name: lead_monitors lead_monitors_one_per_lead; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lead_monitors
+    ADD CONSTRAINT lead_monitors_one_per_lead UNIQUE (lead_id);
+
+--
+-- Name: lead_monitors lead_monitors_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lead_monitors
+    ADD CONSTRAINT lead_monitors_pkey PRIMARY KEY (id);
+
+--
+-- Name: lead_signals lead_signals_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lead_signals
+    ADD CONSTRAINT lead_signals_pkey PRIMARY KEY (id);
+
+--
 -- Name: leads leads_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -413,6 +511,30 @@ CREATE INDEX lead_history_lead_id_at ON public.lead_history USING btree (lead_id
 CREATE INDEX lead_history_owner_id ON public.lead_history USING btree (owner_id);
 
 --
+-- Name: lead_monitors_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX lead_monitors_due_idx ON public.lead_monitors USING btree (next_check_at) WHERE enabled;
+
+--
+-- Name: lead_signals_dedup_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX lead_signals_dedup_idx ON public.lead_signals USING btree (lead_id, category, fingerprint, detected_at);
+
+--
+-- Name: lead_signals_lead_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX lead_signals_lead_idx ON public.lead_signals USING btree (lead_id, detected_at DESC);
+
+--
+-- Name: lead_signals_owner_status_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX lead_signals_owner_status_idx ON public.lead_signals USING btree (owner_id, status, detected_at DESC);
+
+--
 -- Name: leads_owner_id; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -453,6 +575,24 @@ CREATE INDEX tasks_lead_id_idx ON public.tasks USING btree (lead_id);
 --
 
 CREATE INDEX tasks_owner_status_due_idx ON public.tasks USING btree (owner_id, status, due_at);
+
+--
+-- Name: lead_monitors lead_monitors_cap; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER lead_monitors_cap BEFORE INSERT OR UPDATE ON public.lead_monitors FOR EACH ROW EXECUTE FUNCTION public.enforce_lead_monitor_cap();
+
+--
+-- Name: lead_monitors lead_monitors_set_updated_at; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER lead_monitors_set_updated_at BEFORE UPDATE ON public.lead_monitors FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+--
+-- Name: lead_signals lead_signals_set_updated_at; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER lead_signals_set_updated_at BEFORE UPDATE ON public.lead_signals FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
 
 --
 -- Name: leads leads_set_updated_at; Type: TRIGGER; Schema: public; Owner: -
@@ -541,6 +681,34 @@ ALTER TABLE ONLY public.lead_history
 
 ALTER TABLE ONLY public.lead_history
     ADD CONSTRAINT lead_history_owner_id_fkey FOREIGN KEY (owner_id) REFERENCES auth.users(id) ON DELETE CASCADE;
+
+--
+-- Name: lead_monitors lead_monitors_lead_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lead_monitors
+    ADD CONSTRAINT lead_monitors_lead_id_fkey FOREIGN KEY (lead_id) REFERENCES public.leads(id) ON DELETE CASCADE;
+
+--
+-- Name: lead_monitors lead_monitors_owner_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lead_monitors
+    ADD CONSTRAINT lead_monitors_owner_id_fkey FOREIGN KEY (owner_id) REFERENCES auth.users(id) ON DELETE CASCADE;
+
+--
+-- Name: lead_signals lead_signals_lead_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lead_signals
+    ADD CONSTRAINT lead_signals_lead_id_fkey FOREIGN KEY (lead_id) REFERENCES public.leads(id) ON DELETE CASCADE;
+
+--
+-- Name: lead_signals lead_signals_owner_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lead_signals
+    ADD CONSTRAINT lead_signals_owner_id_fkey FOREIGN KEY (owner_id) REFERENCES auth.users(id) ON DELETE CASCADE;
 
 --
 -- Name: leads leads_owner_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
@@ -789,6 +957,86 @@ CREATE POLICY lead_history_update_via_lead ON public.lead_history FOR UPDATE TO 
   WHERE ((l.id = lead_history.lead_id) AND (l.owner_id = ( SELECT auth.uid() AS uid)))))) WITH CHECK (((owner_id = ( SELECT auth.uid() AS uid)) AND (EXISTS ( SELECT 1
    FROM public.leads l
   WHERE ((l.id = lead_history.lead_id) AND (l.owner_id = ( SELECT auth.uid() AS uid)))))));
+
+--
+-- Name: lead_monitors; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.lead_monitors ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: lead_monitors lead_monitors_delete_own; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY lead_monitors_delete_own ON public.lead_monitors FOR DELETE TO authenticated USING ((EXISTS ( SELECT 1
+   FROM public.leads l
+  WHERE ((l.id = lead_monitors.lead_id) AND (l.owner_id = ( SELECT auth.uid() AS uid))))));
+
+--
+-- Name: lead_monitors lead_monitors_insert_own; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY lead_monitors_insert_own ON public.lead_monitors FOR INSERT TO authenticated WITH CHECK (((owner_id = ( SELECT auth.uid() AS uid)) AND (EXISTS ( SELECT 1
+   FROM public.leads l
+  WHERE ((l.id = lead_monitors.lead_id) AND (l.owner_id = ( SELECT auth.uid() AS uid)))))));
+
+--
+-- Name: lead_monitors lead_monitors_select_own; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY lead_monitors_select_own ON public.lead_monitors FOR SELECT TO authenticated USING ((EXISTS ( SELECT 1
+   FROM public.leads l
+  WHERE ((l.id = lead_monitors.lead_id) AND (l.owner_id = ( SELECT auth.uid() AS uid))))));
+
+--
+-- Name: lead_monitors lead_monitors_update_own; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY lead_monitors_update_own ON public.lead_monitors FOR UPDATE TO authenticated USING ((EXISTS ( SELECT 1
+   FROM public.leads l
+  WHERE ((l.id = lead_monitors.lead_id) AND (l.owner_id = ( SELECT auth.uid() AS uid)))))) WITH CHECK (((owner_id = ( SELECT auth.uid() AS uid)) AND (EXISTS ( SELECT 1
+   FROM public.leads l
+  WHERE ((l.id = lead_monitors.lead_id) AND (l.owner_id = ( SELECT auth.uid() AS uid)))))));
+
+--
+-- Name: lead_signals; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.lead_signals ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: lead_signals lead_signals_delete_own; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY lead_signals_delete_own ON public.lead_signals FOR DELETE TO authenticated USING ((EXISTS ( SELECT 1
+   FROM public.leads l
+  WHERE ((l.id = lead_signals.lead_id) AND (l.owner_id = ( SELECT auth.uid() AS uid))))));
+
+--
+-- Name: lead_signals lead_signals_insert_own; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY lead_signals_insert_own ON public.lead_signals FOR INSERT TO authenticated WITH CHECK (((owner_id = ( SELECT auth.uid() AS uid)) AND (EXISTS ( SELECT 1
+   FROM public.leads l
+  WHERE ((l.id = lead_signals.lead_id) AND (l.owner_id = ( SELECT auth.uid() AS uid)))))));
+
+--
+-- Name: lead_signals lead_signals_select_own; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY lead_signals_select_own ON public.lead_signals FOR SELECT TO authenticated USING ((EXISTS ( SELECT 1
+   FROM public.leads l
+  WHERE ((l.id = lead_signals.lead_id) AND (l.owner_id = ( SELECT auth.uid() AS uid))))));
+
+--
+-- Name: lead_signals lead_signals_update_own; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY lead_signals_update_own ON public.lead_signals FOR UPDATE TO authenticated USING ((EXISTS ( SELECT 1
+   FROM public.leads l
+  WHERE ((l.id = lead_signals.lead_id) AND (l.owner_id = ( SELECT auth.uid() AS uid)))))) WITH CHECK (((owner_id = ( SELECT auth.uid() AS uid)) AND (EXISTS ( SELECT 1
+   FROM public.leads l
+  WHERE ((l.id = lead_signals.lead_id) AND (l.owner_id = ( SELECT auth.uid() AS uid)))))));
 
 --
 -- Name: leads; Type: ROW SECURITY; Schema: public; Owner: -
